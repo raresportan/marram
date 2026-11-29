@@ -1,6 +1,6 @@
 {
   "name": "@raresportan/marram",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "The gate, ratchet lints and journeys that keep agent-written code from drifting.",
   "license": "MIT",
   "type": "module",
