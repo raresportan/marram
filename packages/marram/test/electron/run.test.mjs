@@ -132,3 +132,123 @@ test("a session that can't be closed, or opened, fails its journey, and the run 
 		rmSync(evidence, { recursive: true, force: true });
 	}
 });
+
+/**
+ * Journeys that each yield once before they end, recording how many ran at once and in what order: every worker starts
+ * its journey before any journey's yield returns, so those meant to overlap do, with nothing left running if the run
+ * rejects.
+ */
+function overlapping() {
+	let running = 0;
+	const seen = { most: 0, started: [], alongside: new Map() };
+	const run = async (journey, s) => {
+		running++;
+		seen.most = Math.max(seen.most, running);
+		seen.started.push(journey);
+		seen.alongside.set(journey, running - 1);
+		await new Promise((resolve) => setImmediate(resolve));
+		s.log(`  ✓ ${journey} checked`);
+		running--;
+	};
+	return { run, seen };
+}
+
+/** Console lines printed while `work` runs. */
+async function printed(work) {
+	const lines = [];
+	const original = console.log;
+	console.log = (...args) => lines.push(args.join(" "));
+	try {
+		await work();
+	} finally {
+		console.log = original;
+	}
+	return lines.join("\n");
+}
+
+/** A session `open` makes, sending its lines to the journey's log. */
+const logged = (journey, _, log) => ({ ...session(), log, dispose: async () => {} });
+
+test("concurrency runs that many journeys at once, and the report keeps their order", async () => {
+	const evidence = mkdtempSync(join(tmpdir(), "marram-concurrency-"));
+	try {
+		const { run, seen } = overlapping();
+		const output = await printed(() => runJourneys({ chosen: ["a", "b", "c", "d", "e"], evidence, concurrency: 3, open: logged, run }));
+		assert.match(output, /5\/5 journeys passed/);
+		assert.equal(seen.most, 3);
+		assert.deepEqual(JSON.parse(readFileSync(join(evidence, "report.json"), "utf8")).map((row) => row.journey), ["a", "b", "c", "d", "e"]);
+	} finally {
+		rmSync(evidence, { recursive: true, force: true });
+	}
+});
+
+test("a journey alone runs after the others, with nothing beside it", async () => {
+	const evidence = mkdtempSync(join(tmpdir(), "marram-alone-"));
+	try {
+		const { run, seen } = overlapping();
+		await printed(() => runJourneys({ chosen: ["focus", "a", "b", "fps", "c"], evidence, concurrency: 3, alone: (journey) => journey === "focus" || journey === "fps", open: logged, run }));
+		assert.deepEqual(seen.started.slice(3), ["focus", "fps"]);
+		assert.equal(seen.alongside.get("focus"), 0);
+		assert.equal(seen.alongside.get("fps"), 0);
+		assert.deepEqual(JSON.parse(readFileSync(join(evidence, "report.json"), "utf8")).map((row) => row.journey), ["focus", "a", "b", "fps", "c"]);
+	} finally {
+		rmSync(evidence, { recursive: true, force: true });
+	}
+});
+
+test("each chosen journey runs once, however alone answers when asked again", async () => {
+	const evidence = mkdtempSync(join(tmpdir(), "marram-alone-once-"));
+	try {
+		// Alone the first time each is asked, and not after: asked twice, it would land in neither group.
+		const asked = new Map();
+		const alone = (journey) => { asked.set(journey, (asked.get(journey) ?? 0) + 1); return asked.get(journey) === 1; };
+		const ran = [];
+		const passed = await printed(() => runJourneys({
+			chosen: ["a", "b"], evidence, concurrency: 2, alone, open: logged,
+			run: async (journey) => { ran.push(journey); },
+		}));
+		assert.match(passed, /2\/2 journeys passed/);
+		assert.deepEqual(ran.sort(), ["a", "b"]);
+		assert.deepEqual(JSON.parse(readFileSync(join(evidence, "report.json"), "utf8")).map((row) => row?.journey), ["a", "b"]);
+	} finally {
+		rmSync(evidence, { recursive: true, force: true });
+	}
+});
+
+test("a journey chosen twice gets an evidence folder per run, apart from any other journey's", async () => {
+	const evidence = mkdtempSync(join(tmpdir(), "marram-repeat-"));
+	try {
+		const folders = [];
+		await printed(() => runJourneys({
+			chosen: ["a", "a", "a-2", "a"], evidence, concurrency: 2,
+			open: (journey, folder, log) => { folders.push(folder); return logged(journey, folder, log); },
+			run: async () => {},
+		}));
+		assert.deepEqual(folders.map((folder) => folder.slice(evidence.length + 1)).sort(), ["a", "a-2", "a-3", "a-4"]);
+	} finally {
+		rmSync(evidence, { recursive: true, force: true });
+	}
+});
+
+test("journeys run at once print each one's lines together, under its name", async () => {
+	const evidence = mkdtempSync(join(tmpdir(), "marram-held-"));
+	try {
+		const { run } = overlapping();
+		const output = await printed(() => runJourneys({
+			chosen: ["a", "b"], evidence, concurrency: 2, open: logged,
+			run: async (journey, s) => {
+				s.log(`  ✓ ${journey} started`);
+				await run(journey, s);
+			},
+		}));
+		for (const journey of ["a", "b"])
+			assert.match(output, new RegExp(`\\n${journey}\\n  ✓ ${journey} started\\n  ✓ ${journey} checked`), output);
+	} finally {
+		rmSync(evidence, { recursive: true, force: true });
+	}
+});
+
+test("concurrency must be a whole number of at least 1", async () => {
+	for (const concurrency of [0, 1.5, Number.NaN])
+		await assert.rejects(runJourneys({ chosen: [], evidence: tmpdir(), concurrency, open: () => session(), run: async () => {} }), /concurrency must be a whole number/);
+});

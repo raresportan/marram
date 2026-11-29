@@ -22,6 +22,26 @@ export function staleInput(root, builds) {
 	return undefined;
 }
 
+/**
+ * Each chosen entry's evidence folder: a journey's name for its first run, and for each run after, the name with the
+ * next number no other entry's folder has.
+ */
+function foldersFor(chosen) {
+	const taken = new Set(chosen);
+	const seen = new Set();
+	return chosen.map((journey) => {
+		if (!seen.has(journey)) {
+			seen.add(journey);
+			return journey;
+		}
+		let run = 2;
+		while (taken.has(`${journey}-${run}`))
+			run++;
+		taken.add(`${journey}-${run}`);
+		return `${journey}-${run}`;
+	});
+}
+
 /** Whether a journey's result fails it. */
 export const failed = (result) => result.error !== undefined || result.cleanup !== undefined || result.pageErrors.length > 0 || result.checks.some((check) => !check.ok);
 
@@ -29,30 +49,63 @@ export const failed = (result) => result.error !== undefined || result.cleanup !
 const messageOf = (thrown) => (thrown instanceof Error ? thrown.message : String(thrown));
 
 /**
- * Run each of `chosen` with a session `open` makes for it (given its evidence folder under `evidence`), and write
- * `report.json` there. Whether they all passed.
+ * Run each of `chosen` with a session `open` makes for it (given its evidence folder under `evidence`, and the `log` its
+ * lines go to), and write `report.json` there. Whether they all passed. A journey chosen twice gets a folder per run.
+ *
+ * `concurrency` journeys run at once (1 unless set); those `alone` says need the machine to themselves (window focus,
+ * native menus, frame rates) run after the rest, one at a time. Run at once, a journey's lines are held and printed
+ * together when it ends, so they don't interleave; one at a time, they print as they come.
  */
-export async function runJourneys({ chosen, run, open, evidence, featureMap }) {
+export async function runJourneys({ chosen, run, open, evidence, featureMap, concurrency = 1, alone = () => false }) {
+	if (!Number.isInteger(concurrency) || concurrency < 1)
+		throw new Error(`runJourneys: concurrency must be a whole number of at least 1, not ${concurrency}`);
 	mkdirSync(evidence, { recursive: true });
-	const results = [];
-	for (const journey of chosen) {
-		console.log(`\n${journey}`);
+	// Each chosen entry once: where it runs (asked of `alone` once, so it lands in one group whatever it answers next)
+	// and its evidence folder (a journey chosen twice gets one per run, as two at once would overwrite each other's).
+	const folders = foldersFor(chosen);
+	const entries = chosen.map((journey, index) => ({ journey, index, alone: alone(journey) === true, folder: folders[index] }));
+	const results = new Array(chosen.length);
+	const shared = entries.filter((entry) => !entry.alone);
+	const workers = Math.min(concurrency, shared.length);
+	await Promise.all(Array.from({ length: workers }, async () => {
+		for (let next = shared.shift(); next !== undefined; next = shared.shift())
+			results[next.index] = await runOne(next, workers > 1);
+	}));
+	for (const entry of entries.filter((entry) => entry.alone))
+		results[entry.index] = await runOne(entry, false);
+	// Every chosen journey has run, or the run fails: one left out would otherwise pass unseen.
+	for (const [index, journey] of chosen.entries())
+		results[index] ??= { journey, checks: [], error: "didn't run", pageErrors: [] };
+
+	/** One journey, from opening its session to judging it; its lines held until it ends when `held`. */
+	async function runOne({ journey, folder }, held) {
+		const lines = [];
+		const log = held ? (line) => lines.push(line) : (line) => console.log(line);
+		log(`\n${journey}`);
+		try {
+			return await runJourney(journey, join(evidence, folder), log);
+		} finally {
+			if (held)
+				console.log(lines.join("\n"));
+		}
+	}
+
+	async function runJourney(journey, folder, log) {
 		// A session that can't be opened, or closed, fails its journey, and the run goes on to the next one and its report.
 		let session;
 		try {
-			session = open(journey, join(evidence, journey));
+			session = open(journey, folder, log);
 		} catch (failure) {
 			const error = `couldn't open its session: ${messageOf(failure)}`;
-			console.log(`  ✗ ${error}`);
-			results.push({ journey, checks: [], error, pageErrors: [] });
-			continue;
+			log(`  ✗ ${error}`);
+			return { journey, checks: [], error, pageErrors: [] };
 		}
 		let error;
 		try {
 			await run(journey, session);
 		} catch (failure) {
 			error = messageOf(failure);
-			console.log(`  ✗ ${error}`);
+			log(`  ✗ ${error}`);
 			// Evidence is best effort: a session's shot may throw, or not return a promise at all.
 			await Promise.resolve().then(() => session.shot?.("failure")).catch(() => {});
 		}
@@ -62,10 +115,10 @@ export async function runJourneys({ chosen, run, open, evidence, featureMap }) {
 		} catch (failure) {
 			// It may have left a window or a process behind.
 			cleanup = messageOf(failure);
-			console.log(`  ✗ couldn't close its session: ${cleanup}`);
+			log(`  ✗ couldn't close its session: ${cleanup}`);
 		}
-		const result = judge(journey, session, error);
-		results.push(cleanup === undefined ? result : { ...result, cleanup });
+		const result = judge(journey, session, error, log);
+		return cleanup === undefined ? result : { ...result, cleanup };
 	}
 	const missing = [];
 	if (featureMap) {
@@ -91,18 +144,18 @@ export async function runJourneys({ chosen, run, open, evidence, featureMap }) {
 	return failures.length === 0 && missing.length === 0;
 }
 
-/** A journey's result, from its session once it ended, and the error it ended with, if any. */
-export function judge(journey, session, thrown) {
+/** A journey's result, from its session once it ended, and the error it ended with, if any; why it failed goes to `log`. */
+export function judge(journey, session, thrown, log = (line) => console.log(line)) {
 	let error = thrown;
 	if (session.pageErrors?.length)
-		console.log(`  ✗ ${session.pageErrors.length} page error(s): ${session.pageErrors[0]}`);
+		log(`  ✗ ${session.pageErrors.length} page error(s): ${session.pageErrors[0]}`);
 	if (error === undefined && session.unsettled?.size) {
 		error = `ended with checks nobody awaited: ${[...session.unsettled].join("; ")}`;
-		console.log(`  ✗ ${error}`);
+		log(`  ✗ ${error}`);
 	}
 	if (error === undefined && session.checks.length === 0) {
 		error = "checked nothing";
-		console.log(`  ✗ ${error}`);
+		log(`  ✗ ${error}`);
 	}
 	return { journey, checks: [...session.checks], ...(error === undefined ? {} : { error }), pageErrors: [...(session.pageErrors ?? [])] };
 }
