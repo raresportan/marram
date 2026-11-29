@@ -54,14 +54,56 @@ test("a push the project asks the full gate of runs it, once", () => {
 	}
 });
 
-test("a default pass doesn't do for a push that needs the full gate", () => {
+test("a default pass doesn't do for a push that needs the full gate, whose run skips the default stages it passed", () => {
 	const repo = project({ prePush: "full" });
 	try {
 		const sha = repo.commit("one");
 		assert.equal(repo.gate().status, 0);
 		assert.equal(repo.runs(), "d");
+		const pushed = repo.push(sha);
+		assert.equal(pushed.status, 0, pushed.stderr);
+		assert.equal(repo.runs(), "df", "the full gate runs only what the default one didn't");
 		assert.equal(repo.push(sha).status, 0);
-		assert.equal(repo.runs(), "ddf");
+		assert.equal(repo.runs(), "df", "and its pass is reused");
+	} finally {
+		repo.remove();
+	}
+});
+
+test("a full gate skips the default stages only on the tree the default gate passed, and --fresh runs them anyway", () => {
+	const repo = project();
+	try {
+		repo.commit("one");
+		assert.equal(repo.gate().status, 0);
+		const full = repo.gate("full");
+		assert.equal(full.status, 0, full.stderr);
+		assert.match(full.stdout, /✓ d \(the default gate passed this tree\)/);
+		assert.equal(repo.runs(), "df");
+		const report = JSON.parse(readFileSync(join(/Logs: (.+)/.exec(full.stdout)[1], "report.json"), "utf8"));
+		assert.deepEqual(report.stages.map(({ name, passedByDefault }) => [name, passedByDefault === true]), [["d", true], ["f", false]]);
+		assert.equal(repo.gate("full", "--fresh").status, 0);
+		assert.equal(repo.runs(), "dfdf", "--fresh runs every stage");
+		repo.commit("two");
+		assert.equal(repo.gate("full").status, 0);
+		assert.equal(repo.runs(), "dfdfdf", "a tree the default gate didn't pass runs them");
+	} finally {
+		repo.remove();
+	}
+});
+
+test("a full gate runs the default stages after a default pass with other stages, or after a default failure", () => {
+	const repo = project({ tiers: { fast: [], default: [stage("d")], full: [stage("d"), stage("f")] } });
+	try {
+		repo.commit("one");
+		assert.equal(repo.gate().status, 0);
+		repo.configure({ fast: [], default: [stage("d", { env: { CHANGED: "1" } })], full: [stage("d", { env: { CHANGED: "1" } }), stage("f")] });
+		assert.equal(repo.gate("full").status, 0);
+		assert.equal(repo.runs(), "ddf", "the pass was for stages the configuration no longer gives");
+		repo.commit("two");
+		repo.configure({ fast: [], default: [stage("d", { code: 1 })], full: [stage("d", { code: 1 }), stage("f")] });
+		assert.equal(repo.gate().status, 1);
+		assert.equal(repo.gate("full").status, 1);
+		assert.equal(repo.runs(), "ddfdd", "a failed default gate is run again, not skipped");
 	} finally {
 		repo.remove();
 	}
