@@ -248,6 +248,25 @@ test("journeys run at once print each one's lines together, under its name", asy
 	}
 });
 
+test("each journey's result has how long it took, and the run ends naming the longest first", async () => {
+	const evidence = mkdtempSync(join(tmpdir(), "marram-timed-"));
+	try {
+		const output = await printed(() => runJourneys({
+			chosen: ["quick", "slow", "middling"], evidence, concurrency: 2, open: logged,
+			run: async (journey, s) => {
+				await new Promise((done) => setTimeout(done, { quick: 0, slow: 400, middling: 200 }[journey]));
+				s.checks.push({ label: "x", ok: true });
+			},
+		}));
+		const report = JSON.parse(readFileSync(join(evidence, "report.json"), "utf8"));
+		const seconds = Object.fromEntries(report.map((row) => [row.journey, row.seconds]));
+		assert.ok(seconds.slow >= 0.4 && seconds.middling >= 0.2 && seconds.quick < seconds.middling, JSON.stringify(seconds));
+		assert.match(output, /Longest: slow [\d.]+s, middling [\d.]+s, quick [\d.]+s/);
+	} finally {
+		rmSync(evidence, { recursive: true, force: true });
+	}
+});
+
 test("concurrency must be a whole number of at least 1", async () => {
 	for (const concurrency of [0, 1.5, Number.NaN])
 		await assert.rejects(runJourneys({ chosen: [], evidence: tmpdir(), concurrency, open: () => session(), run: async () => {} }), /concurrency must be a whole number/);

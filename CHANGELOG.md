@@ -2,6 +2,13 @@
 
 Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and before) have no entries here.
 
+## Unreleased
+
+### Added
+
+- **How long each journey took**: each row of `report.json` has the `seconds` its journey took, and `runJourneys` ends
+  by naming the longest, to start first in `chosen`: a run at once lasts at least as long as the last journey started.
+
 ## 0.6.1 — 2026-11-29
 
 ### Added

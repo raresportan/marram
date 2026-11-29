@@ -55,6 +55,9 @@ const messageOf = (thrown) => (thrown instanceof Error ? thrown.message : String
  * `concurrency` journeys run at once (1 unless set); those `alone` says need the machine to themselves (window focus,
  * native menus, frame rates) run after the rest, one at a time. Run at once, a journey's lines are held and printed
  * together when it ends, so they don't interleave; one at a time, they print as they come.
+ *
+ * Each result has the `seconds` its journey took, and the run ends saying which took longest: what to start first in
+ * `chosen`, as a run at once lasts at least as long as the last journey started.
  */
 export async function runJourneys({ chosen, run, open, evidence, featureMap, concurrency = 1, alone = () => false }) {
 	if (!Number.isInteger(concurrency) || concurrency < 1)
@@ -82,8 +85,9 @@ export async function runJourneys({ chosen, run, open, evidence, featureMap, con
 		const lines = [];
 		const log = held ? (line) => lines.push(line) : (line) => console.log(line);
 		log(`\n${journey}`);
+		const started = Date.now();
 		try {
-			return await runJourney(journey, join(evidence, folder), log);
+			return { ...(await runJourney(journey, join(evidence, folder), log)), seconds: Math.round((Date.now() - started) / 100) / 10 };
 		} finally {
 			if (held)
 				console.log(lines.join("\n"));
@@ -141,6 +145,9 @@ export async function runJourneys({ chosen, run, open, evidence, featureMap, con
 	const failures = results.filter(failed);
 	writeWhole(join(evidence, "report.json"), JSON.stringify(results, null, 2));
 	console.log(`\n${results.length - failures.length}/${results.length} journeys passed. Evidence: ${evidence}`);
+	const timed = results.filter((row) => row.seconds !== undefined).sort((a, b) => b.seconds - a.seconds);
+	if (timed.length > 1)
+		console.log(`Longest: ${timed.slice(0, 8).map((row) => `${row.journey} ${row.seconds}s`).join(", ")}`);
 	return failures.length === 0 && missing.length === 0;
 }
 

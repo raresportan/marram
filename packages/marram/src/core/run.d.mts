@@ -24,6 +24,8 @@ export interface Result {
 	/** Why its session couldn't be closed, which fails the journey too. */
 	readonly cleanup?: string;
 	readonly pageErrors: readonly string[];
+	/** How long the journey took, from opening its session to judging it; none for one that didn't run. */
+	readonly seconds?: number;
 }
 /** Whether a journey's result fails it. */
 export declare const failed: (result: Result) => boolean;
@@ -34,6 +36,9 @@ export declare const failed: (result: Result) => boolean;
  * `concurrency` journeys run at once (1 unless set); those `alone` says need the machine to themselves (window focus,
  * native menus, frame rates) run after the rest, one at a time. Run at once, a journey's lines are held and printed
  * together when it ends, so they don't interleave; one at a time, they print as they come.
+ *
+ * Each result has the `seconds` its journey took, and the run ends saying which took longest: what to start first in
+ * `chosen`, as a run at once lasts at least as long as the last journey started.
  */
 export declare function runJourneys<S extends JourneyEvidence>({ chosen, run, open, evidence, featureMap, concurrency, alone }: {
 	chosen: readonly string[];
