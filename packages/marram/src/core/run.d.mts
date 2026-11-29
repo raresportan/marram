@@ -29,7 +29,7 @@ export interface Result {
 export declare const failed: (result: Result) => boolean;
 /**
  * Run each of `chosen` with a session `open` makes for it (given its evidence folder under `evidence`, and the `log` its
- * lines go to), and write `report.json` there. Whether they all passed.
+ * lines go to), and write `report.json` there. Whether they all passed. A journey chosen twice gets a folder per run.
  *
  * `concurrency` journeys run at once (1 unless set); those `alone` says need the machine to themselves (window focus,
  * native menus, frame rates) run after the rest, one at a time. Run at once, a journey's lines are held and printed

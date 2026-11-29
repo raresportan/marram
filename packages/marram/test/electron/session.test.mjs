@@ -12,6 +12,12 @@ test("a session keeps drawing while covered unless told not to, so a covered win
 
 test("the bootstrap sets the session's profile before it runs the app's main", () => {
 	const script = bootstrapScript("/profile", { main: "/app/main.js", prelude: ["globalThis.recorded = [];"] });
-	assert.ok(script.indexOf(`app.setPath("userData", "/profile")`) < script.indexOf("globalThis.recorded"));
-	assert.ok(script.indexOf("globalThis.recorded") < script.indexOf("await import("));
+	/** Where `text` is in the script, which it must hold: a missing line would compare as -1, before everything. */
+	const at = (text) => {
+		const index = script.indexOf(text);
+		assert.notEqual(index, -1, `the bootstrap has ${text}`);
+		return index;
+	};
+	assert.ok(at(`app.setPath("userData", "/profile")`) < at("globalThis.recorded"));
+	assert.ok(at("globalThis.recorded") < at("await import("));
 });

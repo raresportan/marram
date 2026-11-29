@@ -8,7 +8,8 @@ Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and befo
 
 - **Journeys at once**: `runJourneys` takes `concurrency`, how many journeys run side by side (1 unless set), and
   `alone`, the journeys that need the machine to themselves, which run after the rest, one at a time. The report keeps
-  the order they were chosen in.
+  the order they were chosen in. A journey chosen twice gets an evidence folder per run, and one that didn't run fails
+  the run.
 - **A journey's lines together**: `open` gets a `log` for the journey's lines, and `JourneySession` takes it as an
   option for its checks. Run at once, each journey's lines print together when it ends, rather than interleaved.
 

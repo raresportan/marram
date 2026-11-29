@@ -133,29 +133,24 @@ test("a session that can't be closed, or opened, fails its journey, and the run 
 	}
 });
 
-/** Journeys that each wait until `release` lets them end, recording how many ran at once and in what order. */
-function gated() {
+/**
+ * Journeys that each yield once before they end, recording how many ran at once and in what order: every worker starts
+ * its journey before any journey's yield returns, so those meant to overlap do, with nothing left running if the run
+ * rejects.
+ */
+function overlapping() {
 	let running = 0;
 	const seen = { most: 0, started: [], alongside: new Map() };
-	const waiting = [];
 	const run = async (journey, s) => {
 		running++;
 		seen.most = Math.max(seen.most, running);
 		seen.started.push(journey);
 		seen.alongside.set(journey, running - 1);
-		await new Promise((resolve) => waiting.push(resolve));
+		await new Promise((resolve) => setImmediate(resolve));
 		s.log(`  ✓ ${journey} checked`);
 		running--;
 	};
-	// Lets every journey waiting now end, a turn of the event loop apart, until the run is over.
-	const release = (done) => {
-		const tick = () => {
-			for (const resolve of waiting.splice(0)) resolve();
-			if (!done()) setImmediate(tick);
-		};
-		setImmediate(tick);
-	};
-	return { run, release, seen };
+	return { run, seen };
 }
 
 /** Console lines printed while `work` runs. */
@@ -171,21 +166,15 @@ async function printed(work) {
 	return lines.join("\n");
 }
 
+/** A session `open` makes, sending its lines to the journey's log. */
+const logged = (journey, _, log) => ({ ...session(), log, dispose: async () => {} });
+
 test("concurrency runs that many journeys at once, and the report keeps their order", async () => {
 	const evidence = mkdtempSync(join(tmpdir(), "marram-concurrency-"));
 	try {
-		const { run, release, seen } = gated();
-		let over = false;
-		release(() => over);
-		const passed = await printed(async () => {
-			await runJourneys({
-				chosen: ["a", "b", "c", "d", "e"], evidence, concurrency: 3,
-				open: (journey, _, log) => ({ ...session(), log, dispose: async () => {} }),
-				run,
-			});
-			over = true;
-		});
-		assert.match(passed, /5\/5 journeys passed/);
+		const { run, seen } = overlapping();
+		const output = await printed(() => runJourneys({ chosen: ["a", "b", "c", "d", "e"], evidence, concurrency: 3, open: logged, run }));
+		assert.match(output, /5\/5 journeys passed/);
 		assert.equal(seen.most, 3);
 		assert.deepEqual(JSON.parse(readFileSync(join(evidence, "report.json"), "utf8")).map((row) => row.journey), ["a", "b", "c", "d", "e"]);
 	} finally {
@@ -196,17 +185,8 @@ test("concurrency runs that many journeys at once, and the report keeps their or
 test("a journey alone runs after the others, with nothing beside it", async () => {
 	const evidence = mkdtempSync(join(tmpdir(), "marram-alone-"));
 	try {
-		const { run, release, seen } = gated();
-		let over = false;
-		release(() => over);
-		await printed(async () => {
-			await runJourneys({
-				chosen: ["focus", "a", "b", "fps", "c"], evidence, concurrency: 3, alone: (journey) => journey === "focus" || journey === "fps",
-				open: (journey, _, log) => ({ ...session(), log, dispose: async () => {} }),
-				run,
-			});
-			over = true;
-		});
+		const { run, seen } = overlapping();
+		await printed(() => runJourneys({ chosen: ["focus", "a", "b", "fps", "c"], evidence, concurrency: 3, alone: (journey) => journey === "focus" || journey === "fps", open: logged, run }));
 		assert.deepEqual(seen.started.slice(3), ["focus", "fps"]);
 		assert.equal(seen.alongside.get("focus"), 0);
 		assert.equal(seen.alongside.get("fps"), 0);
@@ -216,23 +196,51 @@ test("a journey alone runs after the others, with nothing beside it", async () =
 	}
 });
 
+test("each chosen journey runs once, however alone answers when asked again", async () => {
+	const evidence = mkdtempSync(join(tmpdir(), "marram-alone-once-"));
+	try {
+		// Alone the first time each is asked, and not after: asked twice, it would land in neither group.
+		const asked = new Map();
+		const alone = (journey) => { asked.set(journey, (asked.get(journey) ?? 0) + 1); return asked.get(journey) === 1; };
+		const ran = [];
+		const passed = await printed(() => runJourneys({
+			chosen: ["a", "b"], evidence, concurrency: 2, alone, open: logged,
+			run: async (journey) => { ran.push(journey); },
+		}));
+		assert.match(passed, /2\/2 journeys passed/);
+		assert.deepEqual(ran.sort(), ["a", "b"]);
+		assert.deepEqual(JSON.parse(readFileSync(join(evidence, "report.json"), "utf8")).map((row) => row?.journey), ["a", "b"]);
+	} finally {
+		rmSync(evidence, { recursive: true, force: true });
+	}
+});
+
+test("a journey chosen twice gets an evidence folder per run, apart from any other journey's", async () => {
+	const evidence = mkdtempSync(join(tmpdir(), "marram-repeat-"));
+	try {
+		const folders = [];
+		await printed(() => runJourneys({
+			chosen: ["a", "a", "a-2", "a"], evidence, concurrency: 2,
+			open: (journey, folder, log) => { folders.push(folder); return logged(journey, folder, log); },
+			run: async () => {},
+		}));
+		assert.deepEqual(folders.map((folder) => folder.slice(evidence.length + 1)).sort(), ["a", "a-2", "a-3", "a-4"]);
+	} finally {
+		rmSync(evidence, { recursive: true, force: true });
+	}
+});
+
 test("journeys run at once print each one's lines together, under its name", async () => {
 	const evidence = mkdtempSync(join(tmpdir(), "marram-held-"));
 	try {
-		const { run, release } = gated();
-		let over = false;
-		release(() => over);
-		const output = await printed(async () => {
-			await runJourneys({
-				chosen: ["a", "b"], evidence, concurrency: 2,
-				open: (journey, _, log) => ({ ...session(), log, dispose: async () => {} }),
-				run: async (journey, s) => {
-					s.log(`  ✓ ${journey} started`);
-					await run(journey, s);
-				},
-			});
-			over = true;
-		});
+		const { run } = overlapping();
+		const output = await printed(() => runJourneys({
+			chosen: ["a", "b"], evidence, concurrency: 2, open: logged,
+			run: async (journey, s) => {
+				s.log(`  ✓ ${journey} started`);
+				await run(journey, s);
+			},
+		}));
 		for (const journey of ["a", "b"])
 			assert.match(output, new RegExp(`\\n${journey}\\n  ✓ ${journey} started\\n  ✓ ${journey} checked`), output);
 	} finally {
