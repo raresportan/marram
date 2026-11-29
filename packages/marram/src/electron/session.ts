@@ -6,10 +6,10 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { basename, join } from "node:path";
 import { _electron as electron, type ElectronApplication, type Page } from "playwright-core";
 
+import { bootstrapScript } from "./bootstrap.ts";
 import type { Check } from "../core/run.mjs";
 export type { Check } from "../core/run.mjs";
 
@@ -78,31 +78,12 @@ export class JourneySession {
 	}
 
 	/** Start the app (again, with the same profile after `close`), and wait for its first window. */
-	protected async start({ executablePath, main, env = {}, appDir = this.scratch, unthrottled = true, prelude = [] }: Launch): Promise<void> {
+	protected async start({ executablePath, main, env = {}, appDir = this.scratch, unthrottled, prelude }: Launch): Promise<void> {
 		// Named for this session: an appDir may be the project's, which journeys running at once share, and each bootstrap
 		// sets its own session's profile.
 		const bootstrap = join(appDir, `bootstrap-${basename(this.scratch)}.mjs`);
 		if (appDir !== this.scratch) this.#placed.add(bootstrap);
-		writeFileSync(
-			bootstrap,
-			[
-				`import { app, BrowserWindow } from "electron";`,
-				// A profile of its own, set before the app's main runs, so each journey starts clean.
-				`app.setPath("userData", ${JSON.stringify(this.userData)});`,
-				// Stay out of the user's way: no Dock icon, and windows open without taking focus or the front.
-				`if (process.platform === "darwin") app.setActivationPolicy("accessory");`,
-				`BrowserWindow.prototype.show = BrowserWindow.prototype.showInactive;`,
-				...(unthrottled
-					? [
-							`for (const name of ["disable-renderer-backgrounding", "disable-backgrounding-occluded-windows", "disable-background-timer-throttling"]) app.commandLine.appendSwitch(name);`,
-							`app.on("browser-window-created", (_event, window) => window.webContents.setBackgroundThrottling(false));`,
-						]
-					: []),
-				...prelude,
-				// As a URL: import() reads a Windows path (D:\…) as a URL with a "d:" scheme.
-				`await import(${JSON.stringify(isAbsolute(main) ? pathToFileURL(main).href : main)});`,
-			].join("\n"),
-		);
+		writeFileSync(bootstrap, bootstrapScript(this.userData, { main, unthrottled, prelude }));
 		this.app = await electron.launch({ executablePath, args: [bootstrap], env: { ...process.env, ...env } as Record<string, string> });
 		// Electron's own output, for crashes and warnings the page doesn't see.
 		const log = join(this.options.evidence, "electron.log");
