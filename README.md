@@ -341,6 +341,10 @@ await runJourneys({ chosen, run, evidence, concurrency: 2, alone: (journey) => J
 journey's lines print together when it ends. Sessions keep drawing while covered (`unthrottled`, on unless set false),
 since a window covered by another journey's would otherwise stop drawing and stall what polls on frames.
 
+Each journey's row in `report.json` has the `seconds` it took, and the run ends with the longest
+(`Longest: packaged 70s, turns 36s, …`). A run at once lasts at least as long as the last journey started, so start
+the longest first in `chosen`.
+
 ### Runtime evidence for a feature map
 
 Pass `featureMap: { path }` to `runJourneys` when running the whole map. Each journey citation must resolve to a
