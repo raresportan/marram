@@ -321,6 +321,21 @@ journey runs the build, and a change it hasn't seen would pass.
 
 ## Beyond the tutorial
 
+### Journeys at once
+
+`runJourneys` runs one journey at a time unless given `concurrency`. Each session has a profile and scratch folder of
+its own, so journeys can run side by side; pass `alone` to keep those that need the machine to themselves (window
+focus, native menus, frame rates) for after the rest, one at a time:
+
+```ts
+await runJourneys({ chosen, run, evidence, concurrency: 2, alone: (journey) => JOURNEYS[journey].alone !== undefined,
+	open: (journey, evidence, log) => new Session(journey, { evidence, log, keep: false, osCapture: false }) });
+```
+
+`open` gets a `log` for the journey's lines; a session given it as an option sends its checks there. Run at once, each
+journey's lines print together when it ends. Sessions keep drawing while covered (`unthrottled`, on unless set false),
+since a window covered by another journey's would otherwise stop drawing and stall what polls on frames.
+
 ### Runtime evidence for a feature map
 
 Pass `featureMap: { path }` to `runJourneys` when running the whole map. Each journey citation must resolve to a

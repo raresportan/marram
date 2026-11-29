@@ -23,6 +23,8 @@ export interface JourneyOptions {
 	 * stays in the background, so it shows its inactive look (grey traffic lights).
 	 */
 	readonly osCapture: boolean;
+	/** Where its lines go (its checks, a kept folder): the `log` runJourneys gives `open`; printed as they come unless set. */
+	readonly log?: (line: string) => void;
 }
 
 export interface Launch {
@@ -34,7 +36,11 @@ export interface Launch {
 	readonly env?: Record<string, string>;
 	/** Where the bootstrap goes, which Electron takes as the app's path. Each session's bootstrap has a name of its own there. */
 	readonly appDir?: string;
-	/** Keep Chromium drawing every frame while the window is in the background or covered, to measure frame rates. */
+	/**
+	 * Keep Chromium drawing every frame, and running timers at full speed, while the window is in the background or
+	 * covered. On unless set false: a window covered by the user's or another journey's stops drawing, which stalls
+	 * transitions and the waits that poll on frames, and frame rates can only be measured this way.
+	 */
 	readonly unthrottled?: boolean;
 	/** Lines the bootstrap runs before the app's main: stand-ins and recorders for what a journey checks. */
 	readonly prelude?: readonly string[];
@@ -59,6 +65,7 @@ export class JourneySession {
 	/** Bootstraps written outside the scratch folder, into a project's `appDir`: removed at dispose. */
 	#placed = new Set<string>();
 	#osCapture: boolean;
+	#log: (line: string) => void;
 
 	constructor(name: string, options: JourneyOptions, prefix = "marram-verify") {
 		this.name = name;
@@ -67,10 +74,11 @@ export class JourneySession {
 		this.userData = join(this.scratch, "profile");
 		mkdirSync(this.options.evidence, { recursive: true });
 		this.#osCapture = options.osCapture && process.platform === "darwin";
+		this.#log = options.log ?? ((line) => console.log(line));
 	}
 
 	/** Start the app (again, with the same profile after `close`), and wait for its first window. */
-	protected async start({ executablePath, main, env = {}, appDir = this.scratch, unthrottled = false, prelude = [] }: Launch): Promise<void> {
+	protected async start({ executablePath, main, env = {}, appDir = this.scratch, unthrottled = true, prelude = [] }: Launch): Promise<void> {
 		// Named for this session: an appDir may be the project's, which journeys running at once share, and each bootstrap
 		// sets its own session's profile.
 		const bootstrap = join(appDir, `bootstrap-${basename(this.scratch)}.mjs`);
@@ -145,7 +153,7 @@ export class JourneySession {
 
 	#record(label: string, ok: boolean, detail?: string): void {
 		this.checks.push({ label, ok, ...(detail === undefined || detail === "" ? {} : { detail }) });
-		console.log(`  ${ok ? "✓" : "✗"} ${label}${!ok && detail ? ` — ${detail}` : ""}`);
+		this.#log(`  ${ok ? "✓" : "✗"} ${label}${!ok && detail ? ` — ${detail}` : ""}`);
 	}
 
 	/** A screenshot named `name` in the evidence folder: of the window when capturing it, else of the page. */
@@ -186,7 +194,7 @@ export class JourneySession {
 	async dispose(): Promise<void> {
 		await this.close();
 		for (const bootstrap of this.#placed) rmSync(bootstrap, { force: true });
-		if (this.options.keep) console.log(`  kept ${this.scratch}`);
+		if (this.options.keep) this.#log(`  kept ${this.scratch}`);
 		else rmSync(this.scratch, { recursive: true, force: true });
 	}
 }

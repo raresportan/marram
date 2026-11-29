@@ -28,18 +28,26 @@ export interface Result {
 /** Whether a journey's result fails it. */
 export declare const failed: (result: Result) => boolean;
 /**
- * Run each of `chosen` with a session `open` makes for it (given its evidence folder under `evidence`), and write
- * `report.json` there. Whether they all passed.
+ * Run each of `chosen` with a session `open` makes for it (given its evidence folder under `evidence`, and the `log` its
+ * lines go to), and write `report.json` there. Whether they all passed.
+ *
+ * `concurrency` journeys run at once (1 unless set); those `alone` says need the machine to themselves (window focus,
+ * native menus, frame rates) run after the rest, one at a time. Run at once, a journey's lines are held and printed
+ * together when it ends, so they don't interleave; one at a time, they print as they come.
  */
-export declare function runJourneys<S extends JourneyEvidence>({ chosen, run, open, evidence, featureMap }: {
+export declare function runJourneys<S extends JourneyEvidence>({ chosen, run, open, evidence, featureMap, concurrency, alone }: {
 	chosen: readonly string[];
 	run: (journey: string, session: S) => Promise<void>;
-	open: (journey: string, evidence: string) => S;
+	open: (journey: string, evidence: string, log: (line: string) => void) => S;
 	evidence: string;
+	/** How many journeys run at once: 1 unless set. */
+	concurrency?: number;
+	/** Whether a journey needs the machine to itself, so it runs after the others, alone. */
+	alone?: (journey: string) => boolean;
 	featureMap?: {
 		path: string;
 		custom?: readonly RegExp[];
 	};
 }): Promise<boolean>;
-/** A journey's result, from its session once it ended, and the error it ended with, if any. */
-export declare function judge(journey: string, session: Pick<JourneyEvidence, "checks" | "unsettled" | "pageErrors">, thrown: string | undefined): Result;
+/** A journey's result, from its session once it ended, and the error it ended with, if any; why it failed goes to `log`. */
+export declare function judge(journey: string, session: Pick<JourneyEvidence, "checks" | "unsettled" | "pageErrors">, thrown: string | undefined, log?: (line: string) => void): Result;
