@@ -1,8 +1,10 @@
 // One gate for every change, so "green" means the same thing by hand, in a hook, in CI and in an agent's done-check.
-// Usage: marram gate [fast | full]
+// Usage: marram gate [fast | full] [--fresh]
 //   fast      Seconds: after each edit.
 //   (default) Minutes: before a task counts as done.
-//   full      The default gate and more (a build, the slow journeys). Before merging UI work, or nightly.
+//   full      The default gate and more (a build, the slow journeys). Before merging UI work, or nightly. On a tree the
+//             default gate passed, with the stages it runs now, it skips those (they'd run on the same tree again):
+//             the usual way to a push, as an agent's turn ends with the default gate. --fresh runs them anyway.
 // What each tier runs is the project's: `gate.tiers` in marram.config.mjs. Stages run in order and the first failure
 // stops the gate. Each stage's output is kept in its own log under `gate.logs`/gate-<tier>-<time>-<pid>/, with report.json;
 // the newest `gate.keep` runs' folders are kept, 20 unless set, and a run still going is never removed.
@@ -13,7 +15,7 @@ import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { COVERS_DEFAULT, projectTreeKey, stageKeys, stageText, treeOf, updateState, verdictKey } from "./gate-state.mjs";
+import { COVERS_DEFAULT, projectTreeKey, stageKeys, stageText, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
 import { spawnable } from "./command.mjs";
 import { failureExcerpt } from "./failure-excerpt.mjs";
 import { matches } from "./pattern.mjs";
@@ -93,10 +95,11 @@ export function groups(stages) {
 }
 
 export async function gate(root, config, given) {
-	const { json, args, say } = jsonOption(given);
-	const [tier = "default"] = args;
+	const { json, args: rest, say } = jsonOption(given);
+	const fresh = rest.includes("--fresh");
+	const [tier = "default"] = rest.filter((arg) => arg !== "--fresh");
 	if (!TIERS.includes(tier)) {
-		console.error(`Unknown gate "${tier}". Usage: marram gate [fast | full] [--json]`);
+		console.error(`Unknown gate "${tier}". Usage: marram gate [fast | full] [--fresh] [--json]`);
 		await exitWhenWritten(1);
 	}
 	const { logs = ".verify", keep = 20, progress, tiers, sleepGapMs = 30_000 } = config.gate ?? {};
@@ -187,13 +190,26 @@ export async function gate(root, config, given) {
 		return passed;
 	}
 
+	// The default stages a full gate needn't run: the default gate passed this tree with them, as the configuration gives
+	// them now (verdictOf), and the full tier runs each of them as the default one does (ranDefault). Its other stages
+	// still run, in their order; a file changed meanwhile means the pass isn't recorded, as for any run.
+	const passedByDefault = tier === "full" && !fresh && tree !== undefined && ranDefault(tiers) && verdictOf(root, tree, "default", config.gate)?.passed === true
+		? new Set(tiers.default.map(stageText))
+		: new Set();
+
 	const began = Date.now();
 	/** With --json, the run's report and how it ended, as the command's result: written whole before the gate exits. */
 	const result = async (ended) => {
 		if (json) await printJson({ ...report, logs: dir, ...ended });
 	};
 	say(`Gate (${tier}). Logs: ${dir}`);
-	for (const group of groups(tiers[tier])) {
+	for (const all of groups(tiers[tier])) {
+		const group = all.filter((stage) => !passedByDefault.has(stageText(stage)));
+		for (const stage of all.filter((stage) => passedByDefault.has(stageText(stage)))) {
+			report.stages.push({ name: stage.name, code: 0, seconds: 0, passedByDefault: true });
+			say(`✓ ${stage.name} (the default gate passed this tree)`);
+		}
+		if (group.length === 0) continue;
 		// A group's stages all run to the end, so each has its log, and the gate fails at the first of them that failed.
 		const results = await Promise.all(group.map(settle));
 		if (interrupted) {

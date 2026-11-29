@@ -127,6 +127,11 @@ counts for the default gate too when it ran each default stage, in order, with t
 other stages may come between them. A default run afterwards doesn't replace it. A full tier that runs something else,
 such as `npm run gate:full` where the default runs `npm run gate`, doesn't answer for the default gate, which then runs.
 
+The other way round, a full gate on a tree the default gate passed skips the default stages, under the same condition:
+the full tier runs each of them as the default tier does, and the configuration gives them as it did then. They show as
+`✓ <stage> (the default gate passed this tree)`, and in `report.json` with `passedByDefault`. An agent's turn ends with
+the default gate, so the push after it runs only what the full gate adds. `marram gate full --fresh` runs every stage.
+
 A pass counts only while the configuration gives the same stages: their commands, arguments and `env`. A configuration
 can build its stages from the environment, so the same code can need other stages, and then the gate runs again.
 

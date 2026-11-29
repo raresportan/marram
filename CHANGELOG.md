@@ -2,6 +2,15 @@
 
 Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and before) have no entries here.
 
+## Unreleased
+
+### Added
+
+- **A full gate after a default pass**: on a tree the default gate passed, with the stages the configuration gives it
+  now, a full gate whose tier runs those stages as the default one does skips them, and runs only what it adds. They
+  show as passed by the default gate, and `report.json` marks them `passedByDefault`. `marram gate full --fresh` runs
+  them anyway.
+
 ## 0.6.0 — 2026-11-29
 
 ### Added
