@@ -31,7 +31,9 @@ export function planGate(tiers, tier, { mode = "explicit", fresh = false, verdic
 	const known = mode === "hook" ? verdict : undefined;
 	const coversDefault = defaults.length > 0 && leading === defaults.length;
 	const reusedGroups = !fresh && known === undefined && defaultVerdict?.passed === true ? leading : 0;
-	const reason = known ? (known.passed ? "cached-pass" : "cached-failure") : mode === "hook" ? "cache-miss" : fresh ? "fresh" : "requested";
+	let reason = fresh ? "fresh" : "requested";
+	if (!fresh && defaults.length > 0) reason = defaultVerdict?.passed ? "outside-default-prefix" : "cache-miss";
+	if (mode === "hook") reason = known ? (known.passed ? "cached-pass" : "cached-failure") : "cache-miss";
 	let occurrence = 0;
 	const planned = selected.map((items, index) => items.map((stage) => {
 		const reused = index < reusedGroups;

@@ -1,5 +1,5 @@
 // One gate for every change, so "green" means the same thing by hand, in a hook, in CI and in an agent's done-check.
-// Usage: marram gate [fast | full] [--fresh]
+// Usage: marram gate [fast | full] [--fresh] [--explain]
 //   fast      Seconds: after each edit.
 //   (default) Minutes: before a task counts as done.
 //   full      The default gate and more (a build, the slow journeys). Before merging UI work, or nightly. On a tree the
@@ -10,7 +10,7 @@
 // A stage that fails after the machine slept during it runs again: timeouts ran out and frames stopped while it slept,
 // so that failure says nothing about the code. A pause counts as sleep past `gate.sleepGapMs`, 30 seconds by default.
 // The default and full gates record their verdict for the working tree (gate-state.mjs), which the hooks reuse.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -58,12 +58,58 @@ export async function startRun(logs, tier, date = new Date()) {
 	return ownFolder(logs, `gate-${tier}-${date.toISOString().replace(/[:.]/g, "-")}-${process.pid}`).path;
 }
 
+function planFor(root, gate, tier, tree, inputs, fresh, lookup = (selected) => verdictOf(root, tree, selected, gate, { inputs })) {
+	const priorDefault = tier === "full" && !fresh && tree !== undefined ? lookup("default") : undefined;
+	return { priorDefault, plan: planGate(gate?.tiers, tier, { fresh, defaultVerdict: priorDefault }) };
+}
+
+const reasonText = {
+	"requested": "explicit gate run",
+	"fresh": "--fresh requested",
+	"default-pass": "the default gate passed this tree",
+	"outside-default-prefix": "outside the matching default prefix",
+	"cache-miss": "no reusable verdict",
+	"cached-pass": "cached pass",
+	"cached-failure": "cached failure",
+	"covering-pass": "a full pass covers default",
+	"tier-unconfigured": "configure a check for this tier",
+	"tree-unavailable": "a Git working tree is required",
+};
+
+async function explain(root, gate, tier, fresh, { json, say }) {
+	const inGit = tier !== "fast" || spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" }).stdout?.trim() === "true";
+	const tree = inGit ? treeOf(root, { readOnly: true }) : undefined;
+	const inputs = tree === undefined ? undefined : cacheInputs(root, gate);
+	const verdicts = new Map();
+	const lookup = (selected) => {
+		if (!verdicts.has(selected)) verdicts.set(selected, tree === undefined ? undefined : verdictOf(root, tree, selected, gate, { inputs }));
+		return verdicts.get(selected);
+	};
+	const { plan } = planFor(root, gate, tier, tree, inputs, fresh, lookup);
+	const hook = (selected) => {
+		if (!gate?.tiers?.[selected]?.length) return { tier: selected, action: "blocked", reason: "tier-unconfigured" };
+		if (tree === undefined) return { tier: selected, action: "blocked", reason: "tree-unavailable" };
+		const decision = planGate(gate.tiers, selected, { mode: "hook", verdict: lookup(selected) });
+		const reason = decision.verdict?.passed && decision.verdict.tier !== selected ? "covering-pass" : decision.reason;
+		return { tier: selected, action: decision.action, reason };
+	};
+	const stages = plan.groups.flat().map(({ stage: { name }, ...item }) => ({ name, ...item }));
+	const finish = hook("default");
+	const push = hook(gate?.prePush ?? "default");
+	if (json) return printJson({ tier, fresh, stages, finish, push });
+	say(`Gate (${tier}) preview${fresh ? " with --fresh" : ""}:`);
+	for (const { group, action, name, reason } of stages) say(`  Group ${group}: ${action} ${name} (${reasonText[reason]})`);
+	say(`Finish requires ${finish.tier}: ${finish.action} (${reasonText[finish.reason]}).`);
+	say(`Push requires ${push.tier}: ${push.action} (${reasonText[push.reason]}).`);
+}
+
 export async function gate(root, config, given) {
 	const { json, args: rest, say } = jsonOption(given);
 	const fresh = rest.includes("--fresh");
-	const [tier = "default"] = rest.filter((arg) => arg !== "--fresh");
+	const preview = rest.includes("--explain");
+	const [tier = "default"] = rest.filter((arg) => arg !== "--fresh" && arg !== "--explain");
 	if (!TIERS.includes(tier)) {
-		console.error(`Unknown gate "${tier}". Usage: marram gate [fast | full] [--fresh] [--json]`);
+		console.error(`Unknown gate "${tier}". Usage: marram gate [fast | full] [--fresh] [--explain] [--json]`);
 		await exitWhenWritten(1);
 	}
 	const { logs = ".verify", keep = 20, progress, tiers, sleepGapMs = 30_000 } = config.gate ?? {};
@@ -74,6 +120,7 @@ export async function gate(root, config, given) {
 		if (json) await printJson({ tier, stages: [], passed: false, error: problem });
 		await exitWhenWritten(1);
 	}
+	if (preview) return explain(root, config.gate, tier, fresh, { json, say });
 	const dir = await startRun(join(root, logs), tier);
 	await pruneLogs(join(root, logs), keep);
 	const report = { tier, startedAt: new Date().toISOString(), stages: [], passed: false };
@@ -136,10 +183,7 @@ export async function gate(root, config, given) {
 	const tree = tier === "fast" ? undefined : treeOf(root);
 	const project = tree === undefined ? undefined : projectTreeKey(root, tree);
 	const inputs = tree === undefined ? undefined : cacheInputs(root, config.gate);
-	const priorDefault = tier === "full" && !fresh && tree !== undefined
-		? verdictOf(root, tree, "default", config.gate, { inputs })
-		: undefined;
-	const plan = planGate(tiers, tier, { fresh, defaultVerdict: priorDefault });
+	const { priorDefault, plan } = planFor(root, config.gate, tier, tree, inputs, fresh);
 	// A verdict keeps a key for the stages it ran, and a full pass the key of the default stages it covered: only keys,
 	// since stages' commands and environment may hold secrets. A hook counts it only while the configuration gives the
 	// same stages (see verdictOf).

@@ -137,6 +137,11 @@ as they currently are. Use `marram gate full --fresh` when a skipped build would
 when later stages need a side effect to happen on every run. Put required setup and verification in one stage when
 they must run together.
 
+Run `marram gate full --explain` to preview groups, stage decisions and the finish and pre-push requirements for
+the current working tree. Add `--fresh` to see an explicit run without stage reuse. Hooks still follow their own
+cache rules. Add `--json` for the same decisions with their reason codes. The preview skips stage execution and
+writes neither gate logs nor verdicts.
+
 A pass counts only while the configuration gives the same stages: their commands, arguments and `env`. A configuration
 can build its stages from the environment, so the same code can need other stages, and then the gate runs again.
 

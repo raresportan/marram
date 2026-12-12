@@ -2,9 +2,9 @@
 // Kept in the repository's git folder (shared by its worktrees): marram-gate.json.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { closeSync, existsSync, fstatSync, linkSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { selectVerdict, stageText } from "./gate-plan.mjs";
 import { withLock, writeWhole } from "./owned.mjs";
 
@@ -16,15 +16,22 @@ const KEEP = 50;
 export const git = (cwd, args, env = {}) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...env } }).replace(/\r?\n$/, "");
 
 /** The working tree as a git tree hash: tracked and untracked files, not ignored ones. Same hash, same code. */
-export function treeOf(cwd) {
+export function treeOf(cwd, { readOnly = false } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), "marram-gate-"));
 	const index = join(dir, "index");
 	try {
 		// A copy of the real index, so unchanged files aren't hashed again.
 		const real = resolve(cwd, git(cwd, ["rev-parse", "--git-path", "index"]));
 		if (existsSync(real)) copyIndex(real, index);
-		git(cwd, ["add", "-A"], { GIT_INDEX_FILE: index });
-		return git(cwd, ["write-tree"], { GIT_INDEX_FILE: index });
+		const env = { GIT_INDEX_FILE: index };
+		if (readOnly) {
+			const objects = resolve(cwd, git(cwd, ["rev-parse", "--git-path", "objects"]));
+			env.GIT_OBJECT_DIRECTORY = join(dir, "objects");
+			mkdirSync(env.GIT_OBJECT_DIRECTORY);
+			env.GIT_ALTERNATE_OBJECT_DIRECTORIES = [JSON.stringify(objects), process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES].filter(Boolean).join(delimiter);
+		}
+		git(cwd, ["add", "-A"], env);
+		return git(cwd, ["write-tree"], env);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

@@ -92,6 +92,54 @@ test("a full gate skips the default stages only on the tree the default gate pas
 	}
 });
 
+test("gate explain previews execution and hook reuse without running or writing anything", () => {
+	const d = { ...stage("d", { env: { TOKEN: "secret-environment" } }) };
+	d.run = [...d.run, "secret-command-argument"];
+	const repo = project({ prePush: "full", tiers: { default: [d], full: [d, stage("f")] } });
+	try {
+		repo.commit("one");
+		writeFileSync(join(repo.root, "dirty.txt"), "not staged");
+		const gitDir = join(repo.root, ".git");
+		const snapshot = () => readdirSync(gitDir, { recursive: true }).sort();
+		const before = snapshot();
+		const missing = repo.gate("full", "--explain", "--json");
+		assert.equal(missing.status, 0, missing.stderr);
+		assert.equal(JSON.parse(missing.stdout).push.reason, "cache-miss");
+		assert.equal(repo.runs(), "");
+		assert.equal(existsSync(join(repo.root, "logs")), false);
+		assert.deepEqual(snapshot(), before);
+		assert.equal(repo.gate().status, 0);
+
+		const statePath = join(gitDir, "marram-gate.json");
+		const state = readFileSync(statePath, "utf8");
+		const logs = readdirSync(join(repo.root, "logs"));
+		const normal = JSON.parse(repo.gate("--explain", "--json").stdout);
+		assert.equal(normal.stages[0].action, "run");
+		assert.equal(normal.finish.action, "reuse");
+		const text = repo.gate("full", "--explain");
+		assert.match(text.stdout, /Push requires full/);
+		assert.match(text.stdout, /skip d.*default/);
+		const result = repo.gate("full", "--explain", "--json");
+		assert.equal(result.status, 0, result.stderr);
+		assert.doesNotMatch(result.stdout + result.stderr, /secret-environment|secret-command-argument/);
+		const preview = JSON.parse(result.stdout);
+		assert.equal(preview.tier, "full");
+		assert.deepEqual(preview.stages.map(({ name, action, group }) => [name, action, group]), [["d", "skip", 1], ["f", "run", 2]]);
+		assert.deepEqual(JSON.parse(repo.gate("full", "--fresh", "--explain", "--json").stdout).stages.map(({ action }) => action), ["run", "run"]);
+		assert.equal(repo.runs(), "d");
+		assert.equal(readFileSync(statePath, "utf8"), state);
+		assert.deepEqual(readdirSync(join(repo.root, "logs")), logs);
+
+		const actual = JSON.parse(repo.gate("full", "--json").stdout);
+		assert.deepEqual(actual.stages.map(({ name, passedByDefault }) => [name, passedByDefault ? "skip" : "run"]), preview.stages.map(({ name, action }) => [name, action]));
+		const covered = JSON.parse(repo.gate("full", "--explain", "--json").stdout);
+		assert.equal(covered.push.action, "reuse");
+		assert.equal(covered.stages[1].action, "run");
+	} finally {
+		repo.remove();
+	}
+});
+
 test("a full gate runs the default stages after a default pass with other stages, or after a default failure", () => {
 	const repo = project({ tiers: { fast: [], default: [stage("d")], full: [stage("d"), stage("f")] } });
 	try {
