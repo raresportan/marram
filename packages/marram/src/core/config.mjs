@@ -58,6 +58,7 @@ export const FIELDS = {
 		progress: "it picks the lines a stage shows as it runs",
 		sleepGapMs: true,
 		env: true,
+		cache: true,
 		tiers: true,
 		prePush: true,
 	},
@@ -156,10 +157,27 @@ function stageProblems(stage, label) {
 	];
 }
 
+const isProjectFile = (file) => isText(file) && !/[\\:\0]/.test(file) && file.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+
+function cacheProblems(cache) {
+	if (!isObject(cache)) return ["gate.cache must be an object"];
+	const found = unknownKeys(cache, "gate.cache", ["inputs"]);
+	const { inputs } = cache;
+	if (inputs === undefined) return found;
+	if (!isObject(inputs)) return [...found, "gate.cache.inputs must be an object"];
+	found.push(...unknownKeys(inputs, "gate.cache.inputs", ["runtime", "files"]));
+	if (inputs.runtime !== undefined && typeof inputs.runtime !== "boolean") found.push("gate.cache.inputs.runtime must be true or false");
+	if (inputs.files !== undefined && !(Array.isArray(inputs.files) && inputs.files.every(isProjectFile))) {
+		found.push("gate.cache.inputs.files must be a list of project-relative file paths using /, without . or .. segments");
+	}
+	return found;
+}
+
 /** What's wrong with `gate`. */
 function gateProblems(gate) {
 	if (!isObject(gate)) return ["gate must be an object: { logs, tiers, … }"];
 	const found = unknownKeys(gate, "gate", fields("gate"));
+	if (gate.cache !== undefined) found.push(...cacheProblems(gate.cache));
 	if (gate.env !== undefined && !(Array.isArray(gate.env) && gate.env.every(isText))) found.push('gate.env must be a list of environment variable names, as in ["CI", "NODE_ENV"]');
 	if (gate.logs !== undefined && !isText(gate.logs)) found.push("gate.logs must be a folder in the project");
 	if (gate.keep !== undefined && !(isPositive(gate.keep) && (Number.isInteger(gate.keep) || gate.keep === Infinity))) found.push("gate.keep must be how many runs to keep logs for: a whole number above 0, or Infinity");

@@ -64,6 +64,16 @@ test("a value of the wrong kind is named, wherever it is", () => {
 	assert.deepEqual(problems({ gate: { env: ["CI", "NODE_ENV"], tiers: {} } }), []);
 });
 
+test("gate cache inputs accept Node identity and project-relative file paths", () => {
+	const check = (inputs) => problems({ gate: { tiers: {}, cache: { inputs } } });
+	assert.deepEqual(check({ runtime: true, files: [".toolchain", "tools/version.txt"] }), []);
+	for (const invalid of ["../stamp", "/stamp", "C:\\stamp", "\\\\server\\stamp", "tools/../stamp", ""]) {
+		assert.match(check({ files: [invalid] }).join("\n"), /gate\.cache\.inputs\.files/);
+	}
+	assert.match(check({ runtime: "node" }).join("\n"), /gate\.cache\.inputs\.runtime/);
+	assert.match(check({ unknown: true }).join("\n"), /gate\.cache\.inputs\.unknown/);
+});
+
 test("probes are checked as probe checks them, and a fault's keys too", () => {
 	assert.deepEqual(problems({ probes: { faults: [{ name: "f", patch: "p.patch", run: ["npm", "test"], expect: /x/, cwdd: "app" }] } }), [
 		"probes.faults[0].cwdd isn't something Marram reads: did you mean probes.faults[0].cwd?",

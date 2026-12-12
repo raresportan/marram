@@ -1,8 +1,8 @@
 // What the gate said about each state of the working tree, so a hook doesn't run it again for code it has judged.
 // Kept in the repository's git folder (shared by its worktrees): marram-gate.json.
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
-import { closeSync, existsSync, fstatSync, linkSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { closeSync, existsSync, fstatSync, linkSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { STAGE_FIELDS } from "./config.mjs";
@@ -141,6 +141,24 @@ function secretOf(cwd, create) {
 	return readSecret(path);
 }
 
+/** The opted-in inputs and their fingerprints. Missing files have a distinct, reusable value. */
+export function cacheInputs(cwd, gate) {
+	const { runtime, files = [] } = gate?.cache?.inputs ?? {};
+	const selected = [];
+	if (runtime) selected.push(["runtime", process.version, process.platform, process.arch]);
+	for (const file of [...new Set(files)].sort()) {
+		const path = join(cwd, file);
+		try {
+			if (!statSync(path).isFile()) throw new Error("not a file");
+			selected.push(["file", file, createHash("sha256").update(readFileSync(path)).digest("hex")]);
+		} catch (error) {
+			if (error.code !== "ENOENT") throw new Error(`Cannot fingerprint gate.cache.inputs.files entry ${JSON.stringify(file)}: use a readable regular file.`);
+			selected.push(["file", file, null]);
+		}
+	}
+	return selected;
+}
+
 /**
  * A function from a tier's stages to the key a verdict on them keeps, for the project's `gate` configuration. The key is
  * an HMAC over each stage's command, arguments and `env`, and over the inherited variables `gate.env` names (each one's
@@ -148,13 +166,14 @@ function secretOf(cwd, create) {
  * now. Other inherited variables don't count, since PATH, the terminal's and a hook's own differ from run to run. The key
  * gives away nothing of what it's over, which may hold secrets. With no secret yet and `create` unset, there are no keys.
  */
-export function stageKeys(cwd, gate, { create = false } = {}) {
+export function stageKeys(cwd, gate, { create = false, inputs = cacheInputs(cwd, gate) } = {}) {
 	const secret = secretOf(cwd, create);
 	if (secret === undefined) return () => undefined;
 	const inherited = [...(gate?.env ?? [])].sort().map((name) => [name, process.env[name] ?? null]);
 	return (stages, purpose) => {
 		if (!Array.isArray(stages)) return undefined;
 		const over = [stages.map(stageText), inherited];
+		if (inputs.length > 0) over.push(inputs);
 		return createHmac("sha256", secret).update(JSON.stringify(purpose === undefined ? over : [purpose, ...over])).digest("hex");
 	};
 }
@@ -170,8 +189,8 @@ export const COVERS_DEFAULT = "covers-default:4";
  * a verdict ran: that verdict doesn't count. A full pass counts for the default gate when it ran the default stages the
  * configuration gives now.
  */
-export function verdictOf(cwd, tree, tier, gate) {
-	const key = stageKeys(cwd, gate);
+export function verdictOf(cwd, tree, tier, gate, { inputs } = {}) {
+	const key = stageKeys(cwd, gate, { inputs });
 	const wanted = key(gate?.tiers?.[tier], tier === "full" ? FULL_VERDICT : undefined);
 	if (wanted === undefined) return undefined;
 	const { trees } = readState(cwd);

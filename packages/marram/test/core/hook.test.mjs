@@ -19,7 +19,7 @@ function project({ prePush, tiers = { fast: [], default: [stage("d")], full: [st
 	const root = mkdtempSync(join(tmpdir(), "marram-hook-"));
 	const configure = (tiers) => writeFileSync(join(root, "marram.config.mjs"), `export default ${JSON.stringify({ gate: { logs: "logs", tiers, ...(prePush === undefined ? {} : { prePush }) } })};`);
 	configure(tiers);
-	writeFileSync(join(root, ".gitignore"), "logs/\nruns\nmarker\n");
+	writeFileSync(join(root, ".gitignore"), "logs/\nruns\nmarker\n.toolchain*\n");
 	const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 	git("init", "-q");
 	const commit = (content) => {
@@ -393,6 +393,63 @@ test("an inherited variable gate.env names decides whether a verdict counts, and
 		assert.equal(repo.gate().status, 0);
 		assert.equal(finish({ FAIL: "1" }).status, 0, "unnamed, an inherited variable doesn't count: the pass is reused");
 		assert.equal(repo.runs(), "ddd");
+	} finally {
+		repo.remove();
+	}
+});
+
+test("an ignored cache file invalidates direct and covering passes and missing is a separate fingerprint", () => {
+	const repo = project();
+	try {
+		const stamp = join(repo.root, ".toolchain");
+		const unrelated = join(repo.root, ".toolchain.other");
+		const [d, f] = [stage("d"), stage("f")];
+		writeFileSync(join(repo.root, "marram.config.mjs"), `export default ${JSON.stringify({
+			gate: { logs: "logs", prePush: "full", cache: { inputs: { files: [".toolchain"] } }, tiers: { default: [d], full: [d, f] } },
+		})};\n`);
+		const sha = repo.commit("one");
+		assert.equal(repo.gate("full").status, 0);
+		assert.equal(repo.finish().status, 0);
+		assert.equal(repo.runs(), "df");
+		writeFileSync(unrelated, "something else");
+		assert.equal(repo.push(sha).status, 0);
+		assert.equal(repo.runs(), "df", "an unselected ignored file preserves reuse");
+		writeFileSync(stamp, "secret stamp content");
+		assert.equal(repo.finish().status, 0);
+		assert.equal(repo.runs(), "dfd", "creating the selected file invalidates coverage");
+		assert.equal(repo.push(sha).status, 0);
+		assert.equal(repo.runs(), "dfdf", "full reruns its suffix with the new stamp");
+		writeFileSync(stamp, "new stamp");
+		const result = repo.gate("full", "--json");
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(JSON.parse(result.stdout).stages.map(({ passedByDefault }) => passedByDefault), [undefined, undefined]);
+		assert.equal(repo.runs(), "dfdfdf", "full runs both stages after the stamp changes");
+		assert.equal(repo.finish().status, 0);
+		assert.equal(repo.runs(), "dfdfdf");
+		rmSync(stamp);
+		assert.equal(repo.push(sha).status, 0);
+		assert.equal(repo.runs(), "dfdfdf", "the original missing-file verdict matches again");
+		assert.doesNotMatch(result.stdout + readFileSync(join(repo.root, ".git", "marram-gate.json"), "utf8"), /secret stamp content|new stamp/);
+	} finally {
+		repo.remove();
+	}
+});
+
+test("selecting runtime identity makes a verdict depend on the Node version", () => {
+	const repo = project();
+	try {
+		const [d, f] = [stage("d"), stage("f")];
+		writeFileSync(join(repo.root, "marram.config.mjs"), `export default ${JSON.stringify({
+			gate: { logs: "logs", cache: { inputs: { runtime: true } }, tiers: { default: [d], full: [d, f] } },
+		})};\n`);
+		const runtime = join(repo.root, "runtime.mjs");
+		writeFileSync(runtime, 'Object.defineProperty(process, "version", { value: "private-version-fixture" });\n');
+		repo.commit("one");
+		assert.equal(repo.gate().status, 0);
+		const full = spawnSync(process.execPath, ["--import", runtime, BIN, "gate", "full", "--json"], { cwd: repo.root, encoding: "utf8" });
+		assert.equal(full.status, 0, full.stderr);
+		assert.equal(repo.runs(), "ddf", "the other runtime cannot reuse the default pass");
+		assert.doesNotMatch(full.stdout + readFileSync(join(repo.root, ".git", "marram-gate.json"), "utf8"), /private-version-fixture/);
 	} finally {
 		repo.remove();
 	}

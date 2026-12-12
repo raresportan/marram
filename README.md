@@ -145,6 +145,18 @@ Stages also inherit the gate's environment. An inherited variable counts only if
 count, because `PATH` and the variables a terminal or hook sets differ from run to run. Name each variable your checks
 read.
 
+Select other cache inputs in `gate.cache.inputs`. For example:
+
+```js
+cache: { inputs: { runtime: true, files: [".toolchain-stamp"] } },
+```
+
+`runtime: true` keys verdicts to Marram's Node version, platform and CPU architecture. `files` lists paths relative
+to the project root. Marram fingerprints file contents even if Git ignores the file, and gives a missing file its
+own fingerprint. A selected file must be readable if it exists. Keep selected inputs stable throughout a run.
+The verdict stores a keyed digest. External services and tools launched by stages need an explicit input, such as a
+toolchain stamp you refresh before gating. Use `--fresh` when you need to repeat checks against live services.
+
 Gates run on the same code with different stages keep a verdict each. The config is evaluated from the project's root,
 wherever a command runs.
 

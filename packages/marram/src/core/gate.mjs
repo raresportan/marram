@@ -14,7 +14,7 @@ import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { COVERS_DEFAULT, FULL_VERDICT, projectTreeKey, stageKeys, stageText, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
+import { COVERS_DEFAULT, FULL_VERDICT, cacheInputs, projectTreeKey, stageKeys, stageText, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
 import { spawnable } from "./command.mjs";
 import { enforcementProblem } from "./config.mjs";
 import { failureExcerpt } from "./failure-excerpt.mjs";
@@ -165,12 +165,14 @@ export async function gate(root, config, given) {
 	// A fast pass doesn't make a change done, so only the default and full gates record a verdict.
 	const tree = tier === "fast" ? undefined : treeOf(root);
 	const project = tree === undefined ? undefined : projectTreeKey(root, tree);
+	const inputs = tree === undefined ? undefined : cacheInputs(root, config.gate);
 	// A verdict keeps a key for the stages it ran, and a full pass the key of the default stages it covered: only keys,
 	// since stages' commands and environment may hold secrets. A hook counts it only while the configuration gives the
 	// same stages (see verdictOf).
 	const verdict = (passed, extra = {}) => {
 		if (project === undefined) return;
-		const key = stageKeys(root, config.gate, { create: true });
+		if (JSON.stringify(cacheInputs(root, config.gate)) !== JSON.stringify(inputs)) return;
+		const key = stageKeys(root, config.gate, { create: true, inputs });
 		const stages = key(tiers[tier], tier === "full" ? FULL_VERDICT : undefined);
 		const covers = tier === "full" && passed && ranDefault(tiers) ? { coversDefault: key(tiers.default, COVERS_DEFAULT) } : {};
 		updateState(root, (state) => { state.trees[verdictKey(project, tier, stages)] = { passed, tier, stages, at: Date.now(), ...extra, ...covers }; });
@@ -189,7 +191,7 @@ export async function gate(root, config, given) {
 
 	// Reuse each matched group once. Every other occurrence runs, even if its command matches a skipped stage.
 	const leading = tier === "full" && !fresh ? commonLeadingGroups(tiers) : 0;
-	const reusedGroups = leading > 0 && tree !== undefined && verdictOf(root, tree, "default", config.gate)?.passed === true ? leading : 0;
+	const reusedGroups = leading > 0 && tree !== undefined && verdictOf(root, tree, "default", config.gate, { inputs })?.passed === true ? leading : 0;
 
 	const began = Date.now();
 	/** With --json, the run's report and how it ended, as the command's result: written whole before the gate exits. */
