@@ -5,11 +5,11 @@ import { createHash, createHmac, randomBytes } from "node:crypto";
 import { closeSync, existsSync, fstatSync, linkSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { STAGE_FIELDS } from "./config.mjs";
+import { selectVerdict, stageText } from "./gate-plan.mjs";
 import { withLock, writeWhole } from "./owned.mjs";
 
-// A failure is reused this long, then the gate runs again: a flaky check gets another chance without a code change.
-const FAILURE_TTL_MS = 15 * 60 * 1000;
+export { stageText } from "./gate-plan.mjs";
+
 const KEEP = 50;
 // What the lock guards takes milliseconds, so a lock this old was left by a hook that was killed.
 
@@ -79,13 +79,6 @@ export function updateState(cwd, change) {
 		return result;
 	});
 }
-
-/**
- * One stage as the gate runs it: the part of each field STAGE_FIELDS keys (config.mjs), in its order. Whether a stage
- * runs together with the marked stages next to it counts: a full gate that runs a test alongside the build it reads
- * passes on a build from before, so it can't answer for a default gate that runs them one after the other.
- */
-export const stageText = (stage) => JSON.stringify(Object.entries(STAGE_FIELDS).flatMap(([field, { key }]) => (typeof key === "function" ? key(stage[field]) : [])));
 
 // The secret that stage keys are made with, in its own file beside the state and readable only by its owner: the state
 // holds keys, and with the secret beside them a reader could check guesses at a stage's low-entropy values.
@@ -195,26 +188,16 @@ export function verdictOf(cwd, tree, tier, gate, { inputs } = {}) {
 	if (wanted === undefined) return undefined;
 	const { trees } = readState(cwd);
 	const project = projectTreeKey(cwd, tree);
-	const now = Date.now();
-	const maxAgeMs = gate?.cache?.maxAgeMs;
-	const own = current(trees[verdictKey(project, tier, wanted)], now, maxAgeMs);
-	if (own === undefined && tier === "default") {
+	const own = trees[verdictKey(project, tier, wanted)];
+	const covering = [];
+	if (tier === "default") {
 		const full = `${verdictKey(project, "full")}:`;
 		const covers = key(gate?.tiers?.[tier], COVERS_DEFAULT);
-		const covering = Object.entries(trees).find(([slot, verdict]) => slot.startsWith(full) && verdict.passed && verdict.coversDefault === covers && current(verdict, now, maxAgeMs) !== undefined);
-		if (covering !== undefined) return covering[1];
+		for (const [slot, verdict] of Object.entries(trees)) {
+			if (slot.startsWith(full) && verdict.passed && verdict.coversDefault === covers) covering.push(verdict);
+		}
 	}
-	return own;
-}
-
-/** A pass lasts for the configured time, and failures have their own fixed lifetime. */
-function current(verdict, now, maxAgeMs) {
-	if (verdict === undefined) return undefined;
-	if (!verdict.passed) return now - verdict.at < FAILURE_TTL_MS ? verdict : undefined;
-	if (maxAgeMs === undefined) return verdict;
-	// Older full verdicts did not record the age of the checks they reused.
-	const at = verdict.verifiedAt ?? (verdict.tier === "full" ? undefined : verdict.at);
-	return at !== undefined && now - at < maxAgeMs ? verdict : undefined;
+	return selectVerdict(own, covering, { now: Date.now(), maxAgeMs: gate?.cache?.maxAgeMs });
 }
 
 /** The config directory within the worktree distinguishes projects sharing the same Git tree and state file. */

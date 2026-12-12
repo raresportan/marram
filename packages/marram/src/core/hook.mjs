@@ -12,12 +12,18 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { git, treeOf, updateState, verdictOf, readState } from "./gate-state.mjs";
 import { enforcementProblem } from "./config.mjs";
+import { planGate } from "./gate-plan.mjs";
 import { failureExcerpt } from "./failure-excerpt.mjs";
 import { exitWhenWritten } from "./json-output.mjs";
 
 const MAX_SENT_BACK = 3;
 const MARRAM = join(import.meta.dirname, "..", "..", "bin", "marram.mjs");
 const stdin = () => readFileSync(0, "utf8");
+
+function hookPlan(root, config, tree, tier) {
+	const verdict = verdictOf(root, tree, tier, config.gate);
+	return planGate(config.gate?.tiers, tier, { mode: "hook", verdict });
+}
 
 /**
  * `tier`'s verdict on `tree` for the stages `config` gives it now, running that gate when there is none. `show` sends its
@@ -26,8 +32,8 @@ const stdin = () => readFileSync(0, "utf8");
 async function judge(root, config, tree, show, tier = "default") {
 	const error = enforcementProblem(config.gate, tier);
 	if (error !== undefined) return { passed: false, error };
-	const known = verdictOf(root, tree, tier, config.gate);
-	if (known !== undefined) return { ...known, reused: true };
+	const plan = hookPlan(root, config, tree, tier);
+	if (plan.action === "reuse") return { ...plan.verdict, reused: true };
 	const gate = spawn(process.execPath, [MARRAM, "gate", ...(tier === "default" ? [] : [tier])], { cwd: root, stdio: ["ignore", show ? "inherit" : "ignore", "inherit"] });
 	// A hook that's killed (its timeout) passes it on, so the gate can stop what it started.
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => gate.kill(signal));
@@ -65,7 +71,7 @@ async function prePush(root, config) {
 			await exitWhenWritten(1);
 		}
 		const tree = git(root, ["rev-parse", `${sha}^{tree}`]);
-		if (verdictOf(root, tree, tier, config.gate)?.passed) continue;
+		if (hookPlan(root, config, tree, tier).verdict?.passed) continue;
 		if (treeOf(root) !== tree) {
 			console.error(`${ref} hasn't passed the ${tier} gate, and the working tree isn't that commit, so it can't be checked here.\nCommit or stash your changes, check it out and push again (or \`git push --no-verify\` to skip the gate).`);
 			await exitWhenWritten(1);

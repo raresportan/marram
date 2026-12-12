@@ -1,25 +1,11 @@
---- a/packages/marram/src/core/gate.mjs
-+++ b/packages/marram/src/core/gate.mjs
-@@ -198,14 +198,14 @@
- 		if (json) await printJson({ ...report, logs: dir, ...ended });
- 	};
- 	say(`Gate (${tier}). Logs: ${dir}`);
--	for (const [index, group] of groups(tiers[tier]).entries()) {
--		if (index < reusedGroups) {
--			for (const stage of group) {
--				report.stages.push({ name: stage.name, code: 0, seconds: 0, passedByDefault: true });
--				say(`✓ ${stage.name} (the default gate passed this tree)`);
--			}
--			continue;
--		}
-+	const passedByDefault = reusedGroups > 0 ? new Set(tiers.default.map(stageText)) : new Set();
-+	for (const all of groups(tiers[tier])) {
-+		const group = all.filter((stage) => !passedByDefault.has(stageText(stage)));
-+		for (const stage of all.filter((stage) => passedByDefault.has(stageText(stage)))) {
-+			report.stages.push({ name: stage.name, code: 0, seconds: 0, passedByDefault: true });
-+			say(`✓ ${stage.name} (the default gate passed this tree)`);
-+		}
-+		if (group.length === 0) continue;
- 		// A group's stages all run to the end, so each has its log, and the gate fails at the first of them that failed.
- 		const results = await Promise.all(group.map(settle));
- 		if (interrupted) {
+--- a/packages/marram/src/core/gate-plan.mjs
++++ b/packages/marram/src/core/gate-plan.mjs
+@@ -34,7 +34,7 @@
+ 	const reason = known ? (known.passed ? "cached-pass" : "cached-failure") : mode === "hook" ? "cache-miss" : fresh ? "fresh" : "requested";
+ 	let occurrence = 0;
+ 	const planned = selected.map((items, index) => items.map((stage) => {
+-		const reused = index < reusedGroups;
++		const reused = reusedGroups > 0 && defaults.flat().some((candidate) => stageText(stage) === stageText(candidate));
+ 		return {
+ 			stage, occurrence: ++occurrence, group: index + 1,
+ 			action: known || reused ? "skip" : "run",

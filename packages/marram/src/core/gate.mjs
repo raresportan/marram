@@ -14,9 +14,11 @@ import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { COVERS_DEFAULT, FULL_VERDICT, cacheInputs, projectTreeKey, stageKeys, stageText, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
+import { COVERS_DEFAULT, FULL_VERDICT, cacheInputs, projectTreeKey, stageKeys, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
 import { spawnable } from "./command.mjs";
 import { enforcementProblem } from "./config.mjs";
+import { planGate } from "./gate-plan.mjs";
+export { groups } from "./gate-plan.mjs";
 import { failureExcerpt } from "./failure-excerpt.mjs";
 import { matches } from "./pattern.mjs";
 import { alive, ownFolder, removeAbandoned, removeIfDone, writeWhole } from "./owned.mjs";
@@ -54,38 +56,6 @@ export async function pruneLogs(logs, keep) {
  */
 export async function startRun(logs, tier, date = new Date()) {
 	return ownFolder(logs, `gate-${tier}-${date.toISOString().replace(/[:.]/g, "-")}-${process.pid}`).path;
-}
-
-/** The number of groups with identical commands, arguments, and environments at the start of both tiers. */
-function commonLeadingGroups(tiers) {
-	const defaults = groups(tiers?.default ?? []);
-	const full = groups(tiers?.full ?? []);
-	let count = 0;
-	for (const expected of defaults) {
-		const actual = full[count];
-		if (actual?.length !== expected.length || !actual.every((stage, i) => stageText(stage) === stageText(expected[i]))) break;
-		count++;
-	}
-	return count;
-}
-
-export function ranDefault(tiers) {
-	const defaults = groups(tiers?.default ?? []);
-	return defaults.length > 0 && commonLeadingGroups(tiers) === defaults.length;
-}
-
-/**
- * `stages` in the groups they run in: each stage alone, in order, but consecutive ones marked `concurrent` together. A
- * stage runs once the groups before it finished, so one that needs another's output (a typecheck after a build) stays
- * after it, unmarked.
- */
-export function groups(stages) {
-	const found = [];
-	for (const stage of stages) {
-		if (stage.concurrent === true && found.at(-1)?.[0].concurrent === true) found.at(-1).push(stage);
-		else found.push([stage]);
-	}
-	return found;
 }
 
 export async function gate(root, config, given) {
@@ -166,6 +136,10 @@ export async function gate(root, config, given) {
 	const tree = tier === "fast" ? undefined : treeOf(root);
 	const project = tree === undefined ? undefined : projectTreeKey(root, tree);
 	const inputs = tree === undefined ? undefined : cacheInputs(root, config.gate);
+	const priorDefault = tier === "full" && !fresh && tree !== undefined
+		? verdictOf(root, tree, "default", config.gate, { inputs })
+		: undefined;
+	const plan = planGate(tiers, tier, { fresh, defaultVerdict: priorDefault });
 	// A verdict keeps a key for the stages it ran, and a full pass the key of the default stages it covered: only keys,
 	// since stages' commands and environment may hold secrets. A hook counts it only while the configuration gives the
 	// same stages (see verdictOf).
@@ -174,7 +148,7 @@ export async function gate(root, config, given) {
 		if (JSON.stringify(cacheInputs(root, config.gate)) !== JSON.stringify(inputs)) return;
 		const key = stageKeys(root, config.gate, { create: true, inputs });
 		const stages = key(tiers[tier], tier === "full" ? FULL_VERDICT : undefined);
-		const covers = tier === "full" && passed && ranDefault(tiers) ? { coversDefault: key(tiers.default, COVERS_DEFAULT) } : {};
+		const covers = tier === "full" && passed && plan.coversDefault ? { coversDefault: key(tiers.default, COVERS_DEFAULT) } : {};
 		updateState(root, (state) => { state.trees[verdictKey(project, tier, stages)] = { passed, tier, stages, at: Date.now(), ...extra, ...covers }; });
 	};
 
@@ -189,25 +163,23 @@ export async function gate(root, config, given) {
 		return passed;
 	}
 
-	// Reuse each matched group once. Every other occurrence runs, even if its command matches a skipped stage.
-	const leading = tier === "full" && !fresh ? commonLeadingGroups(tiers) : 0;
-	const priorDefault = leading > 0 && tree !== undefined ? verdictOf(root, tree, "default", config.gate, { inputs }) : undefined;
-	const reusedGroups = priorDefault?.passed === true ? leading : 0;
-
 	const began = Date.now();
 	/** With --json, the run's report and how it ended, as the command's result: written whole before the gate exits. */
 	const result = async (ended) => {
 		if (json) await printJson({ ...report, logs: dir, ...ended });
 	};
 	say(`Gate (${tier}). Logs: ${dir}`);
-	for (const [index, group] of groups(tiers[tier]).entries()) {
-		if (index < reusedGroups) {
-			for (const stage of group) {
+	for (const items of plan.groups) {
+		const group = [];
+		for (const item of items) {
+			const { stage } = item;
+			if (item.action === "run") group.push(stage);
+			else {
 				report.stages.push({ name: stage.name, code: 0, seconds: 0, passedByDefault: true });
 				say(`✓ ${stage.name} (the default gate passed this tree)`);
 			}
-			continue;
 		}
+		if (group.length === 0) continue;
 		// A group's stages all run to the end, so each has its log, and the gate fails at the first of them that failed.
 		const results = await Promise.all(group.map(settle));
 		if (interrupted) {
@@ -231,7 +203,7 @@ export async function gate(root, config, given) {
 	await saveReport();
 	// A file changed while the gate ran: what passed isn't what's there now, so the pass isn't recorded.
 	if (tree !== undefined && treeOf(root) === tree) {
-		const verifiedAt = reusedGroups > 0 ? priorDefault.verifiedAt ?? priorDefault.at : Date.now();
+		const verifiedAt = plan.reusedGroups > 0 ? priorDefault.verifiedAt ?? priorDefault.at : Date.now();
 		verdict(true, { verifiedAt });
 	}
 	say(`\nGate passed (${Math.round((Date.now() - began) / 1000)}s).`);
