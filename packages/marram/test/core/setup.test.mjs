@@ -88,7 +88,9 @@ test("an empty default tier cannot pass the gate", () => {
 	try {
 		assert.equal(repo.marram(repo.root, "init").status, 0);
 		const result = repo.marram(repo.root, "gate");
-		assert.equal(result.status, 1, "an empty gate returned success");
+		assert.ifError(result.error);
+		assert.notEqual(result.status, 0, "an empty gate returned success");
+		assert.equal(result.status, 1);
 		assert.match(result.stderr, /gate\.tiers\.default.*Add a first stage/);
 	} finally {
 		repo.remove();

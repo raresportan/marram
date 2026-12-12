@@ -24,6 +24,11 @@ export default {
 		timeoutMs: Number(process.env.PROBE_TIMEOUT_MS) || 300_000,
 		faults: [
 			{
+				name: "an empty tier cannot pass the gate",
+				patch: "probes/empty-enforcement-tier.patch",
+				test: { file: "packages/marram/test/core/setup.test.mjs", name: "an empty default tier cannot pass the gate", assertion: "an empty gate returned success" },
+			},
+			{
 				name: "nested projects must run their own gate",
 				patch: "probes/nested-project-verdict.patch",
 				test: { file: "packages/marram/test/core/hook.test.mjs", name: "a nested project's full pass cannot satisfy the root project's finish hook", assertion: "finish must run the root project's stage" },
