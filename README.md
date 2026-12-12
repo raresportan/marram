@@ -49,6 +49,8 @@ produces point fixes, and nobody sees a class recurring or a rung missing.
 
 ## Start with the checks your project already runs
 
+Follow the [five-minute quickstart](docs/quickstart.md) for a failing check, a blocked push and a passing gate.
+
 Marram runs on Node. A gate stage can launch any executable available in the project environment.
 For example, a Python service can use this `marram.config.mjs` in its Git repository:
 
