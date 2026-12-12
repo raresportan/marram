@@ -3,8 +3,7 @@
 //   fast      Seconds: after each edit.
 //   (default) Minutes: before a task counts as done.
 //   full      The default gate and more (a build, the slow journeys). Before merging UI work, or nightly. On a tree the
-//             default gate passed, with the stages it runs now, it skips those (they'd run on the same tree again):
-//             the usual way to a push, as an agent's turn ends with the default gate. --fresh runs them anyway.
+//             default gate passed, it skips groups that match the start of the default tier. --fresh runs every full stage.
 // What each tier runs is the project's: `gate.tiers` in marram.config.mjs. Stages run in order and the first failure
 // stops the gate. Each stage's output is kept in its own log under `gate.logs`/gate-<tier>-<time>-<pid>/, with report.json;
 // the newest `gate.keep` runs' folders are kept, 20 unless set, and a run still going is never removed.
@@ -57,20 +56,23 @@ export async function startRun(logs, tier, date = new Date()) {
 	return ownFolder(logs, `gate-${tier}-${date.toISOString().replace(/[:.]/g, "-")}-${process.pid}`).path;
 }
 
-/** The full groups that match the default groups, in order, or none if any default group is missing. */
-function matchingDefaultGroups(tiers) {
-	if (!Array.isArray(tiers?.default) || !Array.isArray(tiers?.full)) return [];
-	const wanted = groups(tiers.default).map((group) => group.map(stageText));
-	const found = [];
-	for (const [index, group] of groups(tiers.full).entries()) {
-		const match = wanted[found.length];
-		if (match === undefined) break;
-		if (group.length === match.length && group.every((stage, i) => stageText(stage) === match[i])) found.push(index);
+/** The number of groups with identical commands, arguments, and environments at the start of both tiers. */
+function commonLeadingGroups(tiers) {
+	const defaults = groups(tiers?.default ?? []);
+	const full = groups(tiers?.full ?? []);
+	let count = 0;
+	for (const expected of defaults) {
+		const actual = full[count];
+		if (actual?.length !== expected.length || !actual.every((stage, i) => stageText(stage) === stageText(expected[i]))) break;
+		count++;
 	}
-	return found.length === wanted.length ? found : [];
+	return count;
 }
 
-export const ranDefault = (tiers) => matchingDefaultGroups(tiers).length > 0;
+export function ranDefault(tiers) {
+	const defaults = groups(tiers?.default ?? []);
+	return defaults.length > 0 && commonLeadingGroups(tiers) === defaults.length;
+}
 
 /**
  * `stages` in the groups they run in: each stage alone, in order, but consecutive ones marked `concurrent` together. A
@@ -186,10 +188,8 @@ export async function gate(root, config, given) {
 	}
 
 	// Reuse each matched group once. Every other occurrence runs, even if its command matches a skipped stage.
-	const matched = tier === "full" && !fresh ? matchingDefaultGroups(tiers) : [];
-	const passedByDefault = matched.length > 0 && tree !== undefined && verdictOf(root, tree, "default", config.gate)?.passed === true
-		? new Set(matched)
-		: new Set();
+	const leading = tier === "full" && !fresh ? commonLeadingGroups(tiers) : 0;
+	const reusedGroups = leading > 0 && tree !== undefined && verdictOf(root, tree, "default", config.gate)?.passed === true ? leading : 0;
 
 	const began = Date.now();
 	/** With --json, the run's report and how it ended, as the command's result: written whole before the gate exits. */
@@ -198,7 +198,7 @@ export async function gate(root, config, given) {
 	};
 	say(`Gate (${tier}). Logs: ${dir}`);
 	for (const [index, group] of groups(tiers[tier]).entries()) {
-		if (passedByDefault.has(index)) {
+		if (index < reusedGroups) {
 			for (const stage of group) {
 				report.stages.push({ name: stage.name, code: 0, seconds: 0, passedByDefault: true });
 				say(`✓ ${stage.name} (the default gate passed this tree)`);

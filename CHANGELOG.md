@@ -7,6 +7,7 @@ Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and befo
 - The repository's `npm run prepare` preserves contributors' configured Git hook paths and existing hooks.
 - Default and full enforcement require at least one configured stage, even when an older run recorded an empty pass.
 - Full gates reuse matching stage occurrences once. Older full verdicts expire, including their coverage of the default tier.
+- Cross-tier reuse requires matching leading groups. This change invalidates earlier full passes and their default coverage.
 
 ## 0.6.2 — 2026-11-29
 

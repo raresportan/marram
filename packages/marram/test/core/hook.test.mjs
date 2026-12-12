@@ -159,6 +159,45 @@ test("a full gate reuses matching occurrences in a concurrent group once", () =>
 	}
 });
 
+test("full reuse stops at the first changed group, including an inserted setup step", () => {
+	const ready = stage("ready");
+	const repo = project({ tiers: { default: [ready, checkMarker], full: [ready, makeMarker, checkMarker] } });
+	try {
+		repo.commit("one");
+		assert.equal(repo.gate().status, 0);
+		const full = repo.gate("full", "--json");
+		assert.equal(full.status, 1, "full must run a check after a changed group");
+		const report = JSON.parse(full.stdout);
+		assert.equal(report.failedAt, "check");
+		assert.deepEqual(report.stages.filter((stage) => stage.passedByDefault).map((stage) => stage.name), ["ready"]);
+		rmSync(join(repo.root, "marker"));
+		const fresh = repo.gate("full", "--fresh", "--json");
+		assert.equal(fresh.status, 1);
+		assert.equal(JSON.parse(fresh.stdout).failedAt, "check");
+		assert.equal(JSON.parse(fresh.stdout).stages.some((stage) => stage.passedByDefault), false);
+	} finally {
+		repo.remove();
+	}
+});
+
+test("matching leading groups can be reused before reordered or differently grouped checks", () => {
+	const first = stage("first");
+	const parallel = (item) => ({ ...item, concurrent: true });
+	const [a, b, extra] = [stage("a"), stage("b"), stage("extra")].map(parallel);
+	for (const suffix of [[b, a], [a, b, extra], [a, { ...b, concurrent: false }]]) {
+		const repo = project({ tiers: { default: [first, a, b], full: [first, ...suffix] } });
+		try {
+			repo.commit("one");
+			assert.equal(repo.gate().status, 0);
+			const full = repo.gate("full", "--json");
+			assert.equal(full.status, 0, full.stderr);
+			assert.deepEqual(JSON.parse(full.stdout).stages.filter((stage) => stage.passedByDefault).map((stage) => stage.name), ["first"]);
+		} finally {
+			repo.remove();
+		}
+	}
+});
+
 test("an old full pass cannot satisfy a hook for full or default", () => {
 	const tiers = { default: [checkMarker], full: [checkMarker, makeMarker, recheck] };
 	const repo = project({ prePush: "full", tiers });
@@ -268,7 +307,7 @@ test("a full pass counts for the default gate only when it ran the default stage
 		repo.commit("one");
 		assert.equal(repo.gate("full").status, 0);
 		assert.equal(repo.finish().status, 0);
-		assert.equal(repo.runs(), "dxe", "a full gate with extra stages between the default ones still answers for it");
+		assert.equal(repo.runs(), "dxede", "finish runs default when full inserted a group between its checks");
 	} finally {
 		repo.remove();
 	}

@@ -122,15 +122,20 @@ meant to be) or a value of the wrong kind (a stage's `run` given as one string) 
 exec node "$(git rev-parse --show-toplevel)/node_modules/@raresportan/marram/bin/marram.mjs" hook pre-push
 ```
 
-A push needs the default gate unless `gate.prePush` is `"full"`, for a project with no CI behind the push. A full pass
-counts for the default gate too when it ran each default stage, in order, with the same command, arguments, `env` and `concurrent`;
-other stages may come between them. A default run afterwards doesn't replace it. A full tier that runs something else,
-such as `npm run gate:full` where the default runs `npm run gate`, doesn't answer for the default gate, which then runs.
+A push needs the default gate unless `gate.prePush` is `"full"`. When a default pass exists for the same tree and
+configured checks, a full run can skip the matching leading groups. A group matches if it contains the same ordered
+commands, arguments, environments and concurrency settings. A changed or inserted group ends reuse for that run.
+Skipped stages have `passedByDefault: true` in the report.
 
-The other way round, a full gate on a tree the default gate passed skips the default stages, under the same condition:
-the full tier runs each of them as the default tier does, and the configuration gives them as it did then. They show as
-`✓ <stage> (the default gate passed this tree)`, and in `report.json` with `passedByDefault`. An agent's turn ends with
-the default gate, so the push after it runs only what the full gate adds. `marram gate full --fresh` runs every stage.
+A full pass can answer for the default gate in a hook if the full tier begins with **all** the default groups.
+For example, if default runs `[test]` and full runs `[test, build]`, the full pass covers default. If full runs
+`[build, test]`, finish needs a default verdict from the default plan.
+
+A verdict records the result of checks on the Git tree and their configured cache inputs. Gate logs contain the
+output from the original run. Reuse skips running a command again, so it leaves its side effects and generated files
+as they currently are. Use `marram gate full --fresh` when a skipped build would leave stale or missing output, or
+when later stages need a side effect to happen on every run. Put required setup and verification in one stage when
+they must run together.
 
 A pass counts only while the configuration gives the same stages: their commands, arguments and `env`. A configuration
 can build its stages from the environment, so the same code can need other stages, and then the gate runs again.

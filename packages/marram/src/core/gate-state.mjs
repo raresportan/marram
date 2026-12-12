@@ -159,9 +159,9 @@ export function stageKeys(cwd, gate, { create = false } = {}) {
 	};
 }
 
-// A full gate used to skip every occurrence of a matching command. Those verdicts cannot answer for either tier.
-export const FULL_VERDICT = "full:2";
-export const COVERS_DEFAULT = "covers-default:3";
+// Versions invalidate full verdicts recorded with earlier stage reuse or coverage rules.
+export const FULL_VERDICT = "full:3";
+export const COVERS_DEFAULT = "covers-default:4";
 
 /**
  * `{ passed, tier, stage?, log?, stages, coversDefault?, at }` for a tree `tier` (the default gate, or the full one)
