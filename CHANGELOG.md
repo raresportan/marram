@@ -5,6 +5,7 @@ Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and befo
 ## Unreleased
 
 - Default and full enforcement require at least one configured stage, even when an older run recorded an empty pass.
+- Full gates reuse matching stage occurrences once. Older full verdicts expire, including their coverage of the default tier.
 
 ## 0.6.2 — 2026-11-29
 

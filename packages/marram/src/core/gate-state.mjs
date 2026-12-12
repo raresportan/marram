@@ -159,12 +159,9 @@ export function stageKeys(cwd, gate, { create = false } = {}) {
 	};
 }
 
-/**
- * What a full pass's `coversDefault` is keyed for: a key of its own, versioned, so a full pass recorded before coverage
- * compared the groups stages run in (0.3.0, which keyed it as the default stages' own key) doesn't answer for the
- * default gate.
- */
-export const COVERS_DEFAULT = "covers-default:2";
+// A full gate used to skip every occurrence of a matching command. Those verdicts cannot answer for either tier.
+export const FULL_VERDICT = "full:2";
+export const COVERS_DEFAULT = "covers-default:3";
 
 /**
  * `{ passed, tier, stage?, log?, stages, coversDefault?, at }` for a tree `tier` (the default gate, or the full one)
@@ -175,7 +172,7 @@ export const COVERS_DEFAULT = "covers-default:2";
  */
 export function verdictOf(cwd, tree, tier, gate) {
 	const key = stageKeys(cwd, gate);
-	const wanted = key(gate?.tiers?.[tier]);
+	const wanted = key(gate?.tiers?.[tier], tier === "full" ? FULL_VERDICT : undefined);
 	if (wanted === undefined) return undefined;
 	const { trees } = readState(cwd);
 	const project = projectTreeKey(cwd, tree);

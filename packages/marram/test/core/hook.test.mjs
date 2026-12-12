@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { projectTreeKey, stageKeys, updateState, verdictKey } from "../../src/core/gate-state.mjs";
 
 const BIN = fileURLToPath(new URL("../../bin/marram.mjs", import.meta.url));
 
@@ -18,7 +19,7 @@ function project({ prePush, tiers = { fast: [], default: [stage("d")], full: [st
 	const root = mkdtempSync(join(tmpdir(), "marram-hook-"));
 	const configure = (tiers) => writeFileSync(join(root, "marram.config.mjs"), `export default ${JSON.stringify({ gate: { logs: "logs", tiers, ...(prePush === undefined ? {} : { prePush }) } })};`);
 	configure(tiers);
-	writeFileSync(join(root, ".gitignore"), "logs/\nruns\n");
+	writeFileSync(join(root, ".gitignore"), "logs/\nruns\nmarker\n");
 	const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 	git("init", "-q");
 	const commit = (content) => {
@@ -104,6 +105,80 @@ test("a full gate runs the default stages after a default pass with other stages
 		assert.equal(repo.gate().status, 1);
 		assert.equal(repo.gate("full").status, 1);
 		assert.equal(repo.runs(), "ddfdd", "a failed default gate is run again, not skipped");
+	} finally {
+		repo.remove();
+	}
+});
+
+const checkMarker = {
+	name: "check",
+	run: ["node", "-e", 'process.exit(require("node:fs").existsSync("marker") ? 1 : 0)'],
+};
+const makeMarker = {
+	name: "change",
+	run: ["node", "-e", 'require("node:fs").writeFileSync("marker", "")'],
+};
+const recheck = { ...checkMarker, name: "recheck" };
+
+test("a full gate runs a repeated check after an intervening stage changes its input", () => {
+	const repo = project({ tiers: { default: [checkMarker], full: [checkMarker, makeMarker, recheck] } });
+	try {
+		repo.commit("one");
+		assert.equal(repo.gate().status, 0);
+		const fresh = repo.gate("full", "--fresh", "--json");
+		assert.equal(fresh.status, 1, fresh.stderr);
+		assert.equal(JSON.parse(fresh.stdout).failedAt, "recheck");
+		rmSync(join(repo.root, "marker"));
+		const reused = repo.gate("full", "--json");
+		assert.equal(reused.status, 1, "full gate skipped the repeated check");
+		const report = JSON.parse(reused.stdout);
+		assert.equal(report.failedAt, "recheck");
+		assert.deepEqual(report.stages.filter((stage) => stage.passedByDefault).map((stage) => stage.name), ["check"]);
+	} finally {
+		repo.remove();
+	}
+});
+
+test("a full gate reuses matching occurrences in a concurrent group once", () => {
+	const parallel = (item) => ({ ...item, concurrent: true });
+	const first = parallel(checkMarker);
+	const second = parallel({ ...checkMarker, name: "check_again" });
+	const repo = project({
+		tiers: { default: [first, second], full: [first, second, makeMarker, parallel(recheck), parallel(stage("other"))] },
+	});
+	try {
+		repo.commit("one");
+		assert.equal(repo.gate().status, 0);
+		const reused = repo.gate("full", "--json");
+		assert.equal(reused.status, 1, reused.stderr);
+		const report = JSON.parse(reused.stdout);
+		assert.equal(report.failedAt, "recheck");
+		assert.deepEqual(report.stages.filter((stage) => stage.passedByDefault).map((stage) => stage.name), ["check", "check_again"]);
+	} finally {
+		repo.remove();
+	}
+});
+
+test("an old full pass cannot satisfy a hook for full or default", () => {
+	const tiers = { default: [checkMarker], full: [checkMarker, makeMarker, recheck] };
+	const repo = project({ prePush: "full", tiers });
+	try {
+		const sha = repo.commit("one");
+		const tree = execFileSync("git", ["rev-parse", "HEAD^{tree}"], { cwd: repo.root, encoding: "utf8" }).trim();
+		const project = projectTreeKey(repo.root, tree);
+		const key = stageKeys(repo.root, {}, { create: true });
+		const stages = key(tiers.full);
+		updateState(repo.root, (state) => {
+			state.trees[verdictKey(project, "full", stages)] = {
+				passed: true, tier: "full", stages, coversDefault: key(tiers.default, "covers-default:2"), at: Date.now(),
+			};
+		});
+		writeFileSync(join(repo.root, "marker"), "");
+		assert.equal(repo.finish().status, 1, "finish reused the old full pass");
+		rmSync(join(repo.root, "marker"));
+		const pushed = repo.push(sha);
+		assert.equal(pushed.status, 1, "pre-push reused the old full pass");
+		assert.match(pushed.stderr, /failed at recheck|failed at check/);
 	} finally {
 		repo.remove();
 	}
