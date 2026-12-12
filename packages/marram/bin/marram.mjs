@@ -31,11 +31,12 @@ if (command === "guard-diff") {
 }
 // init sets up what isn't there yet, and doctor reports on a config that may not load.
 if (command === "init" || command === "doctor") {
-	await (command === "init" ? init : doctor)(process.cwd());
+	if (command === "init") await init(process.cwd(), args);
+	else await doctor(process.cwd());
 	await exitWhenWritten(0);
 }
 if (!(command in commands)) {
-	console.error("Usage: marram init | marram doctor | marram probe [fault]… | marram guard-diff <base> [--map <map>]… | marram replay <base> <test-file> <test-name> <expected assertion message> | marram replay <base> <test-file> --expect <text> -- <command>… | marram map-diff <base> <map> | marram gate [fast | full] [--fresh] [--explain] | marram hook <mode> | marram commit-lint <message file> | --range <from>..<to> | marram review-summary [--since <ref>] (gate, probe, guard-diff and review-summary take --json)");
+	console.error("Usage: marram init [--preset <name>] | marram doctor | marram probe [fault]… | marram guard-diff <base> [--map <map>]… | marram replay <base> <test-file> <test-name> <expected assertion message> | marram replay <base> <test-file> --expect <text> -- <command>… | marram map-diff <base> <map> | marram gate [fast | full] [--fresh] [--explain] | marram hook <mode> | marram commit-lint <message file> | --range <from>..<to> | marram review-summary [--since <ref>] (gate, probe, guard-diff and review-summary take --json)");
 	await exitWhenWritten(1);
 }
 // A config with problems is reported as what to fix, not as a crash.

@@ -4,6 +4,9 @@
 
 Follow the [five-minute quickstart](quickstart.md) for a failing check, a blocked push and a passing gate.
 
+Choose an [initialization preset](presets.md) for a generic project or a Node project. Omitting `--preset`
+keeps automatic discovery.
+
 Marram runs on Node. A gate stage can launch any executable available in the project environment.
 For example, a Python service can use this `marram.config.mjs` in its Git repository:
 

@@ -83,6 +83,55 @@ test("without scripts to go by, init leaves the tiers empty, and doctor says the
 	}
 });
 
+test("the generic preset leaves an editable scaffold even when npm scripts are present", () => {
+	const repo = repository();
+	try {
+		writeFileSync(join(repo.root, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+		const result = repo.marram(repo.root, "init", "--preset", "generic");
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /empty tiers/);
+		assert.match(readFileSync(join(repo.root, "marram.config.mjs"), "utf8"), /tiers: \{ fast: \[\], default: \[\], full: \[\] \}/);
+	} finally {
+		repo.remove();
+	}
+});
+
+test("the Node preset runs only available npm checks and preserves existing setup", () => {
+	const repo = repository();
+	try {
+		writeFileSync(join(repo.root, "package.json"), JSON.stringify({ scripts: { lint: 'node -e ""', test: 'node -e ""', build: 'node -e ""' } }));
+		const first = repo.marram(repo.root, "init", "--preset", "node");
+		assert.equal(first.status, 0, first.stderr);
+		const full = repo.marram(repo.root, "gate", "full", "--json");
+		assert.equal(full.status, 0, full.stderr);
+		assert.deepEqual(JSON.parse(full.stdout).stages.map(({ name }) => name), ["lint", "test", "build"]);
+		const path = join(repo.root, "marram.config.mjs");
+		const existing = readFileSync(path, "utf8") + "// custom setup\n";
+		writeFileSync(path, existing);
+		assert.equal(repo.marram(repo.root, "init", "--preset", "generic").status, 0);
+		assert.equal(readFileSync(path, "utf8"), existing);
+	} finally {
+		repo.remove();
+	}
+});
+
+test("a missing or unknown preset fails before any files are written", () => {
+	const repo = repository();
+	try {
+		for (const preset of [[], ["unknown"]]) {
+			const result = repo.marram(repo.root, "init", "--preset", ...preset);
+			assert.equal(result.status, 1);
+			assert.match(result.stderr, /--preset.*generic.*node/);
+			assert.equal(existsSync(join(repo.root, "marram.config.mjs")), false);
+		}
+		writeFileSync(join(repo.root, "package.json"), JSON.stringify({ scripts: { test: 'echo "Error: no test specified" && exit 1' } }));
+		assert.equal(repo.marram(repo.root, "init", "--preset", "node").status, 0);
+		assert.match(readFileSync(join(repo.root, "marram.config.mjs"), "utf8"), /tiers: \{ fast: \[\], default: \[\], full: \[\] \}/);
+	} finally {
+		repo.remove();
+	}
+});
+
 test("an empty default tier cannot pass the gate", () => {
 	const repo = repository();
 	try {
