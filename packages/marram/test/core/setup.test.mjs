@@ -115,6 +115,29 @@ test("the Node preset runs only available npm checks and preserves existing setu
 	}
 });
 
+test("the React preset runs discovered checks and suggests missing effect lint setup", () => {
+	for (const effects of [true, false]) {
+		const repo = repository();
+		try {
+			const pass = 'node -e ""';
+			const scripts = { lint: pass, test: pass, "test:components": pass, ...(effects ? { "lint:effects": pass } : {}) };
+			writeFileSync(join(repo.root, "package.json"), JSON.stringify({ dependencies: { react: "^19" }, scripts }));
+			const result = repo.marram(repo.root, "init", "--preset", "react");
+			assert.equal(result.status, 0, result.stderr);
+			if (effects) assert.doesNotMatch(result.stdout, /Add a lint:effects/);
+			else assert.match(result.stdout, /Add a lint:effects.*effectSets/);
+			const report = repo.marram(repo.root, "gate", "--json");
+			assert.equal(report.status, 0, report.stderr);
+			assert.deepEqual(JSON.parse(report.stdout).stages.map(({ name }) => name), effects
+				? ["lint", "lint-effects", "test", "test-components"]
+				: ["lint", "test", "test-components"]);
+			assert.equal(existsSync(join(repo.root, "node_modules")), false);
+		} finally {
+			repo.remove();
+		}
+	}
+});
+
 test("a missing or unknown preset fails before any files are written", () => {
 	const repo = repository();
 	try {

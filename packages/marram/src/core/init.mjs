@@ -1,4 +1,4 @@
-// Sets a project up for Marram, from the folder it runs in. Usage: marram init [--preset generic | node]
+// Sets a project up for Marram, from the folder it runs in. Usage: marram init [--preset generic | node | react]
 //
 // It writes what's missing and leaves what's there alone:
 //   - marram.config.mjs, its tiers from the package.json scripts it finds (typecheck and lint for fast, then test),
@@ -24,7 +24,7 @@ function physical(path) {
 const BIN = "node_modules/@raresportan/marram/bin/marram.mjs";
 const FAST = ["typecheck", "lint"];
 const DEFAULT = ["test"];
-const PRESETS = ["generic", "node"];
+const PRESETS = ["generic", "node", "react"];
 const NPM_PLACEHOLDER = /^\s*echo ["']Error: no test specified["']\s*&&\s*exit 1\s*$/;
 
 /** `git args` from `cwd`, trimmed, or undefined when git fails. */
@@ -45,15 +45,17 @@ export function defaultHooks(top) {
 	return { folder, names };
 }
 
+const hasScript = (scripts, name, preset) => {
+	const script = scripts[name];
+	return typeof script === "string" && (preset === undefined || (script.trim() !== "" && !NPM_PLACEHOLDER.test(script)));
+};
+
 /** marram.config.mjs's text, with the tiers of `scripts` (package.json's) that it knows. */
 export function configText(scripts = {}, preset) {
-	const has = (names) => names.filter((name) => {
-		const script = scripts[name];
-		return typeof script === "string" && (preset === undefined || (script.trim() !== "" && !NPM_PLACEHOLDER.test(script)));
-	});
-	const fast = preset === "generic" ? [] : has(FAST);
-	const more = preset === "generic" ? [] : has(DEFAULT);
-	const full = preset === "node" ? has(["build"]) : [];
+	const has = (names) => names.filter((name) => hasScript(scripts, name, preset));
+	const fast = preset === "generic" ? [] : has(preset === "react" ? [...FAST, "lint:effects"] : FAST);
+	const more = preset === "generic" ? [] : has(preset === "react" ? [...DEFAULT, "test:components"] : DEFAULT);
+	const full = preset === "node" || preset === "react" ? has(["build"]) : [];
 	if (fast.length + more.length + full.length === 0) {
 		return [
 			"// Each tier is a list of stages, { name, run: [command, ...args] }, run in order: fast for each edit, default before",
@@ -71,7 +73,7 @@ export function configText(scripts = {}, preset) {
 	return [
 		"// Each tier is a list of stages, { name, run: [command, ...args] }, run in order: fast for each edit, default before",
 		"// work counts as done (and a push), full before merging. `marram doctor` checks it.",
-		'const npm = (script) => ({ name: script, run: ["npm", "run", script] });',
+		'const npm = (script) => ({ name: script.replaceAll(":", "-"), run: ["npm", "run", script] });',
 		fastList,
 		defaultList,
 		"",
@@ -112,10 +114,13 @@ export function setUp(from = process.cwd(), preset) {
 	if (existsSync(config)) done.push("marram.config.mjs is already there: left as it is");
 	else {
 		const pkg = join(root, "package.json");
-		const scripts = preset !== "generic" && existsSync(pkg) ? JSON.parse(readFileSync(pkg, "utf8")).scripts : undefined;
+		const scripts = (preset !== "generic" && existsSync(pkg) ? JSON.parse(readFileSync(pkg, "utf8")).scripts : undefined) ?? {};
 		const text = configText(scripts, preset);
 		writeWhole(config, text);
 		done.push(text.includes("fast: []") ? "wrote marram.config.mjs with empty tiers: add the checks your project runs" : "wrote marram.config.mjs, its tiers from package.json's scripts");
+		if (preset === "react" && !hasScript(scripts, "lint:effects", preset)) {
+			done.push("Add a lint:effects npm script using effectSets from @raresportan/marram/react/effect-lint, then add it to your gate tiers");
+		}
 	}
 
 	const top = git(root, "rev-parse", "--show-toplevel");
