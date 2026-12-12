@@ -25,7 +25,7 @@ const FAST = ["typecheck", "lint"];
 const DEFAULT = ["test"];
 
 /** `git args` from `cwd`, trimmed, or undefined when git fails. */
-function git(cwd, ...args) {
+export function git(cwd, ...args) {
 	try {
 		return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 	} catch {
@@ -34,6 +34,13 @@ function git(cwd, ...args) {
 }
 
 const posix = (path) => path.split("\\").join("/");
+
+/** Hooks in Git's default directory. Sample hooks are never active. */
+export function defaultHooks(top) {
+	const folder = resolve(top, git(top, "rev-parse", "--git-path", "hooks"));
+	const names = existsSync(folder) ? readdirSync(folder).filter((name) => !name.endsWith(".sample")) : [];
+	return { folder, names };
+}
 
 /** marram.config.mjs's text, with the tiers of `scripts` (package.json's) that it knows. */
 export function configText(scripts = {}) {
@@ -119,8 +126,7 @@ export function setUp(from = process.cwd()) {
 	let hooks;
 	if (set !== undefined) hooks = resolve(top, set);
 	else {
-		const own = resolve(top, git(top, "rev-parse", "--git-path", "hooks"));
-		const inUse = existsSync(own) ? readdirSync(own).filter((name) => !name.endsWith(".sample")) : [];
+		const { folder: own, names: inUse } = defaultHooks(top);
 		if (inUse.length > 0) {
 			done.push(`git runs hooks from ${own} (${inUse.join(", ")}), so core.hooksPath is left unset: add \`marram hook pre-push\` to its pre-push yourself`);
 			return done;
