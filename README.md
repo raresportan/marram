@@ -1,27 +1,36 @@
 # Marram
 
-Marram is the grass planted on dunes to stop them drifting. This Marram does that for a codebase that agents write:
-it makes the easy path the right one, so a mistake made once can't quietly come back.
+Marram helps teams prevent repeat defects in AI-assisted development. It runs the checks your project already has
+and lets you turn a defect found in testing or review into a check that runs on the next change.
 
-It came out of reading about 70 defects from a real project one by one and sorting them into eight classes of mistake.
-Each class got a guard, called a rung, as high up this ladder as it would go:
+Take [Tally](examples/tally), a counter that should remember its value across restarts. Remove the write that publishes
+the new count and the first click can still report one. The gate fails because a new store reads zero. Restore the
+write and keep the regression test that reopens the store.
 
-1. **Architecture:** the mistake can't be written.
-2. **Types and lints:** the mistake can't be committed.
-3. **Checks and journeys:** the mistake can't pass the gate.
-4. **Review:** what's left, and each finding should add a rung above it.
+- **Gate.** Run the store test and the restart journey as part of the changes you verify. A failed stage exits nonzero
+  and reports where it failed.
+- **Ratchet.** Keep file access in the counter's store. Tally's rule fails if another feature file imports filesystem
+  code. A project with existing exceptions can list them with reasons and remove them as it fixes those sites.
+- **Probe.** Move the restart assertion into an uncalled helper in a temporary copy. The restart journey must fail
+  because it recorded no restart check. If the faulty copy passes, the probe fails.
 
-Marram is those rungs, with the project taken out.
+Marram came out of classifying defects from a real project and putting a guard for each class as high on this ladder
+as it would go.
 
-It's one package, [`@raresportan/marram` on npm](https://www.npmjs.com/package/@raresportan/marram), in four parts.
-Take what you need: `react` and `playwright-core` are only needed by the parts that use them.
+1. **Architecture** makes the mistake hard to express.
+2. **Types and lints** catch it in source.
+3. **Checks and journeys** catch it when the code runs.
+4. **Review** catches what remains and identifies a guard to add above it.
+
+Install the single [`@raresportan/marram` package](https://www.npmjs.com/package/@raresportan/marram) and use only
+the parts your project needs. React and Playwright are needed by the helpers that use them.
 
 | Import from | For | What's in it |
 |---|---|---|
 | `@raresportan/marram/core/…` | Any project | Project gates, feature maps, journey evidence, ratchet lints, import boundaries, the no-comments rule, the check lint, `until`, `sooner`, `scales`; the `marram` command runs the gate, its hooks and the review-fix commit lint |
-| `@raresportan/marram/node/…` | Node | `background`, `Scope`, the promise lint, the resource finder |
-| `@raresportan/marram/react/…` | React | `useKeyed`, the effect finder |
-| `@raresportan/marram/electron/…` | Electron | Electron session, typed IPC, layout geometry and frame rates |
+| `@raresportan/marram/node/…` | [Node](packages/marram/src/node) | `background`, `Scope`, the promise lint, the resource finder |
+| `@raresportan/marram/react/…` | [React](packages/marram/src/react) | `useKeyed`, the effect finder |
+| `@raresportan/marram/electron/…` | [Electron](packages/marram/src/electron) | Electron session, typed IPC, layout geometry and frame rates |
 
 ## The ideas
 
