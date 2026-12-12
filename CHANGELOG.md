@@ -2,6 +2,10 @@
 
 Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and before) have no entries here.
 
+## Unreleased
+
+- Default and full enforcement require at least one configured stage, even when an older run recorded an empty pass.
+
 ## 0.6.2 — 2026-11-29
 
 ### Added

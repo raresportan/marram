@@ -9,7 +9,7 @@ import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { classesIn } from "./commit-lint.mjs";
 import { locate } from "./command.mjs";
-import { findRoot, importConfig, problems } from "./config.mjs";
+import { enforcementProblem, findRoot, importConfig, problems } from "./config.mjs";
 import { exitWhenWritten } from "./json-output.mjs";
 
 // The Marram a hook runs, named from the repository's top as init writes it: node_modules/… or app/node_modules/….
@@ -67,8 +67,11 @@ export async function diagnose(from = process.cwd()) {
 	const tiers = config.gate?.tiers ?? {};
 	for (const tier of ["fast", "default", "full"]) {
 		const command = tier === "default" ? "marram gate" : `marram gate ${tier}`;
-		if (!Array.isArray(tiers[tier])) (tier === "default" ? problem : warning)(`gate.tiers.${tier} isn't set: \`${command}\` refuses to run`);
-		else if (tiers[tier].length === 0) (tier === "default" ? problem : warning)(`gate.tiers.${tier} runs nothing: \`${command}\` passes without checking anything`);
+		const issue = enforcementProblem(config.gate, tier);
+		const required = tier === "default" || tier === config.gate?.prePush;
+		if (issue !== undefined) (required ? problem : warning)(issue);
+		else if (!Array.isArray(tiers[tier])) (required ? problem : warning)(`gate.tiers.${tier} isn't set: \`${command}\` refuses to run`);
+		else if (tiers[tier].length === 0) warning(`gate.tiers.${tier} runs nothing: \`${command}\` passes without checking anything`);
 	}
 	const stages = Object.values(tiers).filter(Array.isArray).flat();
 	const missing = [...new Set(stages.map((stage) => stage.run[0]))].filter((command) => locate(command, { cwd: root }) === undefined);

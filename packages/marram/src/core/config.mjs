@@ -241,3 +241,10 @@ export function problems(config) {
 		...(config.review === undefined ? [] : reviewProblems(config.review)),
 	];
 }
+/** A selected enforcement tier needs a check before a gate or hook can use it. */
+export function enforcementProblem(gate, tier) {
+	if (tier === "fast") return undefined;
+	const stages = gate?.tiers?.[tier];
+	if (stages?.length !== 0) return undefined;
+	return `gate.tiers.${tier} needs at least one check. Add a first stage in marram.config.mjs, for example { name: "test", run: ["npm", "test"] }, using a command that works in this project.`;
+}

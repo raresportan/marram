@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { git, treeOf, updateState, verdictOf, readState } from "./gate-state.mjs";
+import { enforcementProblem } from "./config.mjs";
 import { failureExcerpt } from "./failure-excerpt.mjs";
 import { exitWhenWritten } from "./json-output.mjs";
 
@@ -23,6 +24,8 @@ const stdin = () => readFileSync(0, "utf8");
  * progress to the terminal. The gate runs with this process's environment, so it builds the same stages.
  */
 async function judge(root, config, tree, show, tier = "default") {
+	const error = enforcementProblem(config.gate, tier);
+	if (error !== undefined) return { passed: false, error };
 	const known = verdictOf(root, tree, tier, config.gate);
 	if (known !== undefined) return { ...known, reused: true };
 	const gate = spawn(process.execPath, [MARRAM, "gate", ...(tier === "default" ? [] : [tier])], { cwd: root, stdio: ["ignore", show ? "inherit" : "ignore", "inherit"] });
@@ -35,6 +38,7 @@ async function judge(root, config, tree, show, tier = "default") {
 
 /** What an agent is told when the gate fails: where it failed, and the end of that stage's log. */
 function failure(verdict) {
+	if (verdict.error !== undefined) return verdict.error;
 	if (verdict.stage === undefined) return "The gate didn't record a pass: it couldn't run, or files changed while it ran. Run `marram gate` and fix what it reports.";
 	const tail = failureExcerpt(verdict.log);
 	return [
@@ -55,6 +59,11 @@ async function prePush(root, config) {
 	for (const line of stdin().split("\n").filter(Boolean)) {
 		const [ref, sha] = line.split(" ");
 		if (/^0+$/.test(sha)) continue; // a deletion
+		const problem = enforcementProblem(config.gate, tier);
+		if (problem !== undefined) {
+			console.error(problem);
+			await exitWhenWritten(1);
+		}
 		const tree = git(root, ["rev-parse", `${sha}^{tree}`]);
 		if (verdictOf(root, tree, tier, config.gate)?.passed) continue;
 		if (treeOf(root) !== tree) {

@@ -17,6 +17,7 @@ import { readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { COVERS_DEFAULT, projectTreeKey, stageKeys, stageText, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
 import { spawnable } from "./command.mjs";
+import { enforcementProblem } from "./config.mjs";
 import { failureExcerpt } from "./failure-excerpt.mjs";
 import { matches } from "./pattern.mjs";
 import { alive, ownFolder, removeAbandoned, removeIfDone, writeWhole } from "./owned.mjs";
@@ -103,8 +104,11 @@ export async function gate(root, config, given) {
 		await exitWhenWritten(1);
 	}
 	const { logs = ".verify", keep = 20, progress, tiers, sleepGapMs = 30_000 } = config.gate ?? {};
-	if (!Array.isArray(tiers?.[tier])) {
-		console.error(`marram.config.mjs has no gate.tiers.${tier}: a list of stages.`);
+	const problem = enforcementProblem(config.gate, tier) ??
+		(!Array.isArray(tiers?.[tier]) ? `marram.config.mjs has no gate.tiers.${tier}: a list of stages.` : undefined);
+	if (problem !== undefined) {
+		console.error(problem);
+		if (json) await printJson({ tier, stages: [], passed: false, error: problem });
 		await exitWhenWritten(1);
 	}
 	const dir = await startRun(join(root, logs), tier);
