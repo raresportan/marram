@@ -1,0 +1,33 @@
+--- a/packages/marram/src/core/gate.mjs
++++ b/packages/marram/src/core/gate.mjs
+@@ -188,7 +188,7 @@
+ 	// Reuse each matched group once. Every other occurrence runs, even if its command matches a skipped stage.
+ 	const matched = tier === "full" && !fresh ? matchingDefaultGroups(tiers) : [];
+ 	const passedByDefault = matched.length > 0 && tree !== undefined && verdictOf(root, tree, "default", config.gate)?.passed === true
+-		? new Set(matched)
++		? new Set(tiers.default.map(stageText))
+ 		: new Set();
+ 
+ 	const began = Date.now();
+@@ -197,14 +197,13 @@
+ 		if (json) await printJson({ ...report, logs: dir, ...ended });
+ 	};
+ 	say(`Gate (${tier}). Logs: ${dir}`);
+-	for (const [index, group] of groups(tiers[tier]).entries()) {
+-		if (passedByDefault.has(index)) {
+-			for (const stage of group) {
+-				report.stages.push({ name: stage.name, code: 0, seconds: 0, passedByDefault: true });
+-				say(`✓ ${stage.name} (the default gate passed this tree)`);
+-			}
+-			continue;
+-		}
++	for (const all of groups(tiers[tier])) {
++		const group = all.filter((stage) => !passedByDefault.has(stageText(stage)));
++		for (const stage of all.filter((stage) => passedByDefault.has(stageText(stage)))) {
++			report.stages.push({ name: stage.name, code: 0, seconds: 0, passedByDefault: true });
++			say(`✓ ${stage.name} (the default gate passed this tree)`);
++		}
++		if (group.length === 0) continue;
+ 		// A group's stages all run to the end, so each has its log, and the gate fails at the first of them that failed.
+ 		const results = await Promise.all(group.map(settle));
+ 		if (interrupted) {

@@ -29,6 +29,11 @@ export default {
 				test: { file: "packages/marram/test/core/setup.test.mjs", name: "an empty default tier cannot pass the gate", assertion: "an empty gate returned success" },
 			},
 			{
+				name: "a repeated full stage still runs after an input changes",
+				patch: "probes/duplicate-stage-reuse.patch",
+				test: { file: "packages/marram/test/core/hook.test.mjs", name: "a full gate runs a repeated check after an intervening stage changes its input", assertion: "full gate skipped the repeated check" },
+			},
+			{
 				name: "nested projects must run their own gate",
 				patch: "probes/nested-project-verdict.patch",
 				test: { file: "packages/marram/test/core/hook.test.mjs", name: "a nested project's full pass cannot satisfy the root project's finish hook", assertion: "finish must run the root project's stage" },

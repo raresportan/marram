@@ -483,9 +483,10 @@ and `.bin`, is made again in the copy. Each of its links that leads into the rep
 copy instead, so a fault patched into a workspace package is the one its check loads. A folder counts when it has a
 link in it or one level below, as scoped packages do. Links nested deeper still lead to the working tree.
 
-Marram probes three of its own guards this way, in the full gate: a shared cache verdict across nested projects, a
-missing IPC handler, and a restart check left in an uncalled helper. The patches are in `probes/`. They need the same
-Electron environment as Tally's journeys. Each command gets five minutes; set `PROBE_TIMEOUT_MS` to change that.
+Marram probes five of its own guards this way in the full gate. The patches cover an empty enforcement tier passing,
+a repeated full stage skipped after an input changes, a shared cache verdict across nested projects, a missing IPC
+handler, and a restart check left in an uncalled helper. The patches are in `probes/`. They need the same Electron
+environment as Tally's journeys. Each command gets five minutes. Set `PROBE_TIMEOUT_MS` to change that.
 
 ### JSON for CI
 
