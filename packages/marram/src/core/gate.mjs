@@ -191,7 +191,8 @@ export async function gate(root, config, given) {
 
 	// Reuse each matched group once. Every other occurrence runs, even if its command matches a skipped stage.
 	const leading = tier === "full" && !fresh ? commonLeadingGroups(tiers) : 0;
-	const reusedGroups = leading > 0 && tree !== undefined && verdictOf(root, tree, "default", config.gate, { inputs })?.passed === true ? leading : 0;
+	const priorDefault = leading > 0 && tree !== undefined ? verdictOf(root, tree, "default", config.gate, { inputs }) : undefined;
+	const reusedGroups = priorDefault?.passed === true ? leading : 0;
 
 	const began = Date.now();
 	/** With --json, the run's report and how it ended, as the command's result: written whole before the gate exits. */
@@ -229,7 +230,10 @@ export async function gate(root, config, given) {
 	report.completedAt = new Date().toISOString();
 	await saveReport();
 	// A file changed while the gate ran: what passed isn't what's there now, so the pass isn't recorded.
-	if (tree !== undefined && treeOf(root) === tree) verdict(true);
+	if (tree !== undefined && treeOf(root) === tree) {
+		const verifiedAt = reusedGroups > 0 ? priorDefault.verifiedAt ?? priorDefault.at : Date.now();
+		verdict(true, { verifiedAt });
+	}
 	say(`\nGate passed (${Math.round((Date.now() - began) / 1000)}s).`);
 	await result({ seconds: Math.round((Date.now() - began) / 1000) });
 }

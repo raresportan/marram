@@ -195,18 +195,27 @@ export function verdictOf(cwd, tree, tier, gate, { inputs } = {}) {
 	if (wanted === undefined) return undefined;
 	const { trees } = readState(cwd);
 	const project = projectTreeKey(cwd, tree);
-	const own = current(trees[verdictKey(project, tier, wanted)]);
+	const now = Date.now();
+	const maxAgeMs = gate?.cache?.maxAgeMs;
+	const own = current(trees[verdictKey(project, tier, wanted)], now, maxAgeMs);
 	if (own === undefined && tier === "default") {
 		const full = `${verdictKey(project, "full")}:`;
 		const covers = key(gate?.tiers?.[tier], COVERS_DEFAULT);
-		const covering = Object.entries(trees).find(([slot, verdict]) => slot.startsWith(full) && verdict.passed && verdict.coversDefault === covers);
+		const covering = Object.entries(trees).find(([slot, verdict]) => slot.startsWith(full) && verdict.passed && verdict.coversDefault === covers && current(verdict, now, maxAgeMs) !== undefined);
 		if (covering !== undefined) return covering[1];
 	}
 	return own;
 }
 
-/** A verdict that still counts: a pass, or a failure from the last FAILURE_TTL_MS. */
-const current = (verdict) => (verdict === undefined || verdict.passed || Date.now() - verdict.at < FAILURE_TTL_MS ? verdict : undefined);
+/** A pass lasts for the configured time, and failures have their own fixed lifetime. */
+function current(verdict, now, maxAgeMs) {
+	if (verdict === undefined) return undefined;
+	if (!verdict.passed) return now - verdict.at < FAILURE_TTL_MS ? verdict : undefined;
+	if (maxAgeMs === undefined) return verdict;
+	// Older full verdicts did not record the age of the checks they reused.
+	const at = verdict.verifiedAt ?? (verdict.tier === "full" ? undefined : verdict.at);
+	return at !== undefined && now - at < maxAgeMs ? verdict : undefined;
+}
 
 /** The config directory within the worktree distinguishes projects sharing the same Git tree and state file. */
 export const projectTreeKey = (cwd, tree) => JSON.stringify([git(cwd, ["rev-parse", "--show-prefix"]), tree]);

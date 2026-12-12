@@ -74,6 +74,14 @@ test("gate cache inputs accept Node identity and project-relative file paths", (
 	assert.match(check({ unknown: true }).join("\n"), /gate\.cache\.inputs\.unknown/);
 });
 
+test("a pass lifetime must be a positive finite number of milliseconds", () => {
+	const check = (maxAgeMs) => problems({ gate: { tiers: {}, cache: { maxAgeMs } } });
+	assert.deepEqual(check(200), []);
+	for (const invalid of [0, -1, Infinity, NaN, "100", null]) {
+		assert.match(check(invalid).join("\n"), /gate\.cache\.maxAgeMs/);
+	}
+});
+
 test("probes are checked as probe checks them, and a fault's keys too", () => {
 	assert.deepEqual(problems({ probes: { faults: [{ name: "f", patch: "p.patch", run: ["npm", "test"], expect: /x/, cwdd: "app" }] } }), [
 		"probes.faults[0].cwdd isn't something Marram reads: did you mean probes.faults[0].cwd?",

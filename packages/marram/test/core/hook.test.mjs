@@ -6,7 +6,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { projectTreeKey, stageKeys, updateState, verdictKey } from "../../src/core/gate-state.mjs";
 
 const BIN = fileURLToPath(new URL("../../bin/marram.mjs", import.meta.url));
@@ -450,6 +450,61 @@ test("selecting runtime identity makes a verdict depend on the Node version", ()
 		assert.equal(full.status, 0, full.stderr);
 		assert.equal(repo.runs(), "ddf", "the other runtime cannot reuse the default pass");
 		assert.doesNotMatch(full.stdout + readFileSync(join(repo.root, ".git", "marram-gate.json"), "utf8"), /private-version-fixture/);
+	} finally {
+		repo.remove();
+	}
+});
+
+test("direct and covering passes expire at the configured age in hooks", () => {
+	for (const { initial, hook, expected } of [
+		{ initial: ["gate"], hook: "finish", expected: ["d", "dd", "ddd"] },
+		{ initial: ["gate", "full"], hook: "finish", expected: ["df", "dfd", "dfdd"] },
+		{ initial: ["gate", "full"], hook: "pre-push", expected: ["df", "dfdf", "dfdfdf"] },
+	]) {
+		const repo = project();
+		try {
+			const [d, f] = [stage("d"), stage("f")];
+			writeFileSync(join(repo.root, "marram.config.mjs"), `export default ${JSON.stringify({
+				gate: { logs: "logs", prePush: "full", cache: { maxAgeMs: 100 }, tiers: { default: [d], full: [d, f] } },
+			})};\n`);
+			const clock = join(repo.root, "clock.mjs");
+			writeFileSync(clock, "Date.now = () => Number(process.env.GATE_NOW);\n");
+			const sha = repo.commit("one");
+			const input = hook === "pre-push" ? `refs/heads/main ${sha} refs/heads/main ${"0".repeat(sha.length)}\n` : "";
+			const run = (now, args) => spawnSync(process.execPath, [BIN, ...args], {
+				cwd: repo.root, input, encoding: "utf8", env: { ...process.env, GATE_NOW: String(now), NODE_OPTIONS: `--import=${pathToFileURL(clock).href}` },
+			});
+			const first = run(1000, initial);
+			assert.equal(first.status, 0, first.stderr);
+			for (const [index, time] of [1099, 1100, 1201].entries()) {
+				const result = run(time, ["hook", hook]);
+				assert.equal(result.status, 0, result.stderr);
+				assert.equal(repo.runs(), expected[index], `${hook} at ${time}`);
+			}
+		} finally {
+			repo.remove();
+		}
+	}
+});
+
+test("reusing a default pass in full does not extend the lifetime of those checks", () => {
+	const repo = project();
+	try {
+		const [d, f] = [stage("d"), stage("f")];
+		writeFileSync(join(repo.root, "marram.config.mjs"), `export default ${JSON.stringify({
+			gate: { logs: "logs", cache: { maxAgeMs: 100 }, tiers: { default: [d], full: [d, f] } },
+		})};\n`);
+		const clock = join(repo.root, "clock.mjs");
+		writeFileSync(clock, "Date.now = () => Number(process.env.GATE_NOW);\n");
+		repo.commit("one");
+		const run = (now, args) => spawnSync(process.execPath, [BIN, ...args], {
+			cwd: repo.root, encoding: "utf8", env: { ...process.env, GATE_NOW: String(now), NODE_OPTIONS: `--import=${pathToFileURL(clock).href}` },
+		});
+		assert.equal(run(1000, ["gate"]).status, 0);
+		assert.equal(run(1099, ["gate", "full"]).status, 0);
+		assert.equal(repo.runs(), "df");
+		assert.equal(run(1100, ["hook", "finish"]).status, 0);
+		assert.equal(repo.runs(), "dfd");
 	} finally {
 		repo.remove();
 	}

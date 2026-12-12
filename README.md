@@ -157,6 +157,10 @@ own fingerprint. A selected file must be readable if it exists. Keep selected in
 The verdict stores a keyed digest. External services and tools launched by stages need an explicit input, such as a
 toolchain stamp you refresh before gating. Use `--fresh` when you need to repeat checks against live services.
 
+Set `gate.cache.maxAgeMs` to a positive finite number of milliseconds to expire passes. For example,
+`cache: { maxAgeMs: 300_000 }` gives a pass five minutes. A full pass that reused earlier checks keeps their age.
+Without this setting, passes have no time limit. Failed verdicts still last 15 minutes.
+
 Gates run on the same code with different stages keep a verdict each. The config is evaluated from the project's root,
 wherever a command runs.
 

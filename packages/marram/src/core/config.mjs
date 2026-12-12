@@ -161,7 +161,8 @@ const isProjectFile = (file) => isText(file) && !/[\\:\0]/.test(file) && file.sp
 
 function cacheProblems(cache) {
 	if (!isObject(cache)) return ["gate.cache must be an object"];
-	const found = unknownKeys(cache, "gate.cache", ["inputs"]);
+	const found = unknownKeys(cache, "gate.cache", ["inputs", "maxAgeMs"]);
+	if (cache.maxAgeMs !== undefined && !isMs(cache.maxAgeMs)) found.push("gate.cache.maxAgeMs must be a positive finite number of milliseconds");
 	const { inputs } = cache;
 	if (inputs === undefined) return found;
 	if (!isObject(inputs)) return [...found, "gate.cache.inputs must be an object"];
