@@ -20,21 +20,23 @@ shows how to fill a generic tier.
 The React preset runs scripts you provide. To add Marram's effect finder, save this as `scripts/react-effects.mjs`.
 
 ```js
-import { restrict, finish } from "@raresportan/marram/core/ratchet";
+import { runRules, finish } from "@raresportan/marram/core/ratchet";
 import { effectSets } from "@raresportan/marram/react/effect-lint";
 
-const problems = restrict({
+const problems = runRules({
   root: process.cwd(),
   folder: "src",
-  match: /\.[jt]sx?$/,
-  find: (source) => effectSets(source).map(({ line, setter }) => ({
-    line,
-    what: `an effect calls ${setter}`,
-  })),
-  allowed: {},
+  match: /^(?!.*\.d\.ts$).*\.[jt]sx?$/,
   list: "scripts/react-effects.mjs",
-  fix: "derive the value during render",
-  stale: "no longer sets state in an effect",
+  rules: [{
+    find: (source) => effectSets(source).map(({ line, setter }) => ({
+      line,
+      what: `an effect calls ${setter}`,
+    })),
+    allowed: {},
+    fix: "derive the value during render",
+    stale: "no longer sets state in an effect",
+  }],
 });
 await finish("effects", problems, "no effects copy state");
 ```
