@@ -596,7 +596,7 @@ test("selecting runtime identity makes a verdict depend on the Node version", ()
 		writeFileSync(runtime, 'Object.defineProperty(process, "version", { value: "private-version-fixture" });\n');
 		repo.commit("one");
 		assert.equal(repo.gate().status, 0);
-		const full = spawnSync(process.execPath, ["--import", runtime, BIN, "gate", "full", "--json"], { cwd: repo.root, encoding: "utf8" });
+		const full = spawnSync(process.execPath, ["--import", pathToFileURL(runtime).href, BIN, "gate", "full", "--json"], { cwd: repo.root, encoding: "utf8" });
 		assert.equal(full.status, 0, full.stderr);
 		assert.equal(repo.runs(), "ddf", "the other runtime cannot reuse the default pass");
 		assert.doesNotMatch(full.stdout + readFileSync(join(repo.root, ".git", "marram-gate.json"), "utf8"), /private-version-fixture/);

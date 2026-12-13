@@ -184,7 +184,10 @@ function sh() {
 function paste(script, cwd) {
 	const where = join(scratch, "where");
 	const installing = script.replace(INSTALL, `npm install --save-dev --legacy-peer-deps --ignore-scripts "${tarball}"`);
-	const result = spawnSync(sh(), ["-c", `${installing}\nstatus=$?\npwd -P > "${where.split("\\").join("/")}"\nexit $status\n`], { cwd, env, encoding: "utf8", timeout: 120_000 });
+	// Git's sh on Windows says where it is as /d/a/…; -W says D:/a/…, which Node can start the next block in.
+	const pwd = process.platform === "win32" ? "pwd -W" : "pwd -P";
+	const result = spawnSync(sh(), ["-c", `${installing}\nstatus=$?\n${pwd} > "${where.split("\\").join("/")}"\nexit $status\n`], { cwd, env, encoding: "utf8", timeout: 120_000 });
+	if (result.error !== undefined) throw new Error(`sh couldn't run this block in ${cwd}: ${result.error.message}\n${script}`);
 	return { status: result.status, output: `${result.stdout}${result.stderr}`, cwd: readFileSync(where, "utf8").trim() };
 }
 
