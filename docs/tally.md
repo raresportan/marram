@@ -26,7 +26,10 @@ See [Gate configuration](gate.md) for running tiers, inspecting logs and reusing
 
 ## 2. Install the hooks
 
-Run `npx marram init` in your own Git project to install the pre-push hook. The [hook guide](gate.md#hooks) shows how pre-push and agent completion use verdicts.
+Run `npx marram init` in your Git project to set up pre-push. Init installs only
+the pre-push hook. After creating the review class table below, use
+[the commit-message hook guide](gate.md#install-the-commit-message-hook) to configure
+review checks and install `commit-msg` in your active hooks directory.
 
 ## 3. Name the mistakes
 

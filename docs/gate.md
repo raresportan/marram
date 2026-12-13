@@ -141,15 +141,44 @@ HMAC under a secret kept in its own owner-only file, `marram-gate.key` in the gi
 doesn't limit who reads it, its inherited permissions are removed with `icacls`. The gate reads its configuration once,
 from the project's root, and records its verdict for the stages it ran.
 
-```sh
-# .githooks/commit-msg
-exec node "$(git rev-parse --show-toplevel)/node_modules/@raresportan/marram/bin/marram.mjs" commit-lint "$1"
-```
-
-Point git at them with `git config core.hooksPath .githooks`.
 See [Claude Code setup](agents/claude-code.md) for the `UserPromptSubmit` and `Stop` hooks,
 [Codex setup](agents/codex.md) and [Cursor setup](agents/cursor.md) for project instructions,
 or [the generic completion command](agents/generic.md) for other clients.
+
+### Install the commit-message hook
+
+`marram init` installs only pre-push. For commit message checks, create
+`docs/mistake-classes.md` with the [review class table](tally.md#3-name-the-mistakes).
+Add this property to the default export of `marram.config.mjs`.
+
+```js
+review: { classes: "docs/mistake-classes.md" },
+```
+
+From the Git root, run `git rev-parse --git-path hooks` to see the active
+hooks directory. If it's shared with other repositories, use your shared
+hook manager's per-project setup. If there's already a `commit-msg` hook,
+preserve it and add the Marram command to its chain. Pass it the message
+path (`"$1"` in a shell hook) and propagate its nonzero exit status.
+
+If you're adding a new hook to a directory owned by this repository, save
+the following as `commit-msg` in that directory. This example assumes Marram
+is installed at the Git root. For a nested project, change into the project
+directory before running Marram.
+
+```sh
+#!/bin/sh
+exec node "$(git rev-parse --show-toplevel)/node_modules/@raresportan/marram/bin/marram.mjs" commit-lint "$1"
+```
+
+On Unix, run `chmod +x "$(git rev-parse --git-path hooks)/commit-msg"`.
+Run `npx marram doctor` to check the setup. With Tally's `state` class
+configured, `git commit --allow-empty -m "Fix review findings"` should fail.
+Retry with the finding's annotation.
+
+```sh
+git commit --allow-empty -m "Fix review findings" -m "Class: state. Rung: lint (rules fails without it)"
+```
 
 ## JSON for CI
 
