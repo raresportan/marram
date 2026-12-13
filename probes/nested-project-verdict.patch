@@ -2,8 +2,8 @@ diff --git a/packages/marram/src/core/gate-state.mjs b/packages/marram/src/core/
 index cb6b840..68be7b8 100644
 --- a/packages/marram/src/core/gate-state.mjs
 +++ b/packages/marram/src/core/gate-state.mjs
-@@ -164,7 +164,7 @@ export function verdictOf(cwd, tree, tier, gate) {
- const current = (verdict) => (verdict === undefined || verdict.passed || Date.now() - verdict.at < FAILURE_TTL_MS ? verdict : undefined);
+@@ -198,7 +198,7 @@
+ }
  
  /** The config directory within the worktree distinguishes projects sharing the same Git tree and state file. */
 -export const projectTreeKey = (cwd, tree) => JSON.stringify([git(cwd, ["rev-parse", "--show-prefix"]), tree]);

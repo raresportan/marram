@@ -10,7 +10,9 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { git, treeOf, updateState, verdictOf, readState } from "./gate-state.mjs";
+import { FULL_VERDICT, git, inWorkTree, readCacheInputs, stageKeys, treeOf, updateState, verdictOf, readState } from "./gate-state.mjs";
+import { enforcementProblem } from "./config.mjs";
+import { planGate } from "./gate-plan.mjs";
 import { failureExcerpt } from "./failure-excerpt.mjs";
 import { exitWhenWritten } from "./json-output.mjs";
 
@@ -18,23 +20,52 @@ const MAX_SENT_BACK = 3;
 const MARRAM = join(import.meta.dirname, "..", "..", "bin", "marram.mjs");
 const stdin = () => readFileSync(0, "utf8");
 
+function hookPlan(root, config, tree, tier, inputs) {
+	const verdict = verdictOf(root, tree, tier, config.gate, { inputs });
+	return planGate(config.gate?.tiers, tier, { mode: "hook", verdict });
+}
+
 /**
- * `tier`'s verdict on `tree` for the stages `config` gives it now, running that gate when there is none. `show` sends its
- * progress to the terminal. The gate runs with this process's environment, so it builds the same stages.
+ * Reuse a current verdict or wait for our own gate's result. Check that the child's pass still describes the requested
+ * tree and inputs. `show` sends gate progress to the terminal.
  */
 async function judge(root, config, tree, show, tier = "default") {
-	const known = verdictOf(root, tree, tier, config.gate);
-	if (known !== undefined) return { ...known, reused: true };
-	const gate = spawn(process.execPath, [MARRAM, "gate", ...(tier === "default" ? [] : [tier])], { cwd: root, stdio: ["ignore", show ? "inherit" : "ignore", "inherit"] });
+	const error = enforcementProblem(config.gate, tier);
+	if (error !== undefined) return { passed: false, error };
+	const { inputs, error: unreadable } = readCacheInputs(root, config.gate);
+	if (unreadable !== undefined) return { passed: false, error: unreadable };
+	const plan = hookPlan(root, config, tree, tier, inputs);
+	if (plan.action === "reuse") return { ...plan.verdict, reused: true };
+	const gate = spawn(process.execPath, [MARRAM, "gate", ...(tier === "default" ? [] : [tier])], {
+		cwd: root, stdio: ["ignore", show ? "inherit" : "ignore", "inherit", "ipc"],
+	});
+	let result;
+	gate.on("message", (message) => {
+		if (message?.type === "marram-gate") result = message.verdict;
+	});
 	// A hook that's killed (its timeout) passes it on, so the gate can stop what it started.
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => gate.kill(signal));
-	await new Promise((done) => gate.once("close", done));
-	// A gate that couldn't run, or that changed files as it ran, records no pass; it counts as failed with no stage.
-	return verdictOf(root, tree, tier, config.gate) ?? { passed: false };
+	const code = await new Promise((done) => {
+		gate.once("error", () => done(null));
+		gate.once("close", done);
+	});
+	// Only the child we invoked can confirm the result of its run. A stale pass in
+	// the shared cache cannot satisfy it, and immediate expiry cannot reject it.
+	if (code !== 0) return result?.passed === false ? result : { passed: false };
+	if (!result?.passed || result.tree !== tree || result.tier !== tier) return { passed: false, ...(result?.error === undefined ? {} : { error: result.error }) };
+	const current = readCacheInputs(root, config.gate);
+	if (current.error !== undefined) return { passed: false, error: current.error };
+	if (treeOf(root) !== tree || JSON.stringify(current.inputs) !== JSON.stringify(inputs)) {
+		return { passed: false };
+	}
+	const key = stageKeys(root, config.gate, { inputs });
+	const stages = key(config.gate?.tiers?.[tier], tier === "full" ? FULL_VERDICT : undefined);
+	return { passed: stages !== undefined && stages === result.stages };
 }
 
 /** What an agent is told when the gate fails: where it failed, and the end of that stage's log. */
 function failure(verdict) {
+	if (verdict.error !== undefined) return verdict.error;
 	if (verdict.stage === undefined) return "The gate didn't record a pass: it couldn't run, or files changed while it ran. Run `marram gate` and fix what it reports.";
 	const tail = failureExcerpt(verdict.log);
 	return [
@@ -55,8 +86,24 @@ async function prePush(root, config) {
 	for (const line of stdin().split("\n").filter(Boolean)) {
 		const [ref, sha] = line.split(" ");
 		if (/^0+$/.test(sha)) continue; // a deletion
-		const tree = git(root, ["rev-parse", `${sha}^{tree}`]);
-		if (verdictOf(root, tree, tier, config.gate)?.passed) continue;
+		const problem = enforcementProblem(config.gate, tier);
+		if (problem !== undefined) {
+			console.error(problem);
+			await exitWhenWritten(1);
+		}
+		const { inputs, error } = readCacheInputs(root, config.gate);
+		if (error !== undefined) {
+			console.error(error);
+			await exitWhenWritten(1);
+		}
+		let tree;
+		try {
+			tree = git(root, ["rev-parse", "--verify", "--quiet", `${sha}^{tree}`]);
+		} catch {
+			console.error(`${ref} is commit ${sha}, which git can't read here (a shallow or damaged clone?), so it can't be gated. Fetch it or push with \`--no-verify\` to skip the gate.`);
+			await exitWhenWritten(1);
+		}
+		if (hookPlan(root, config, tree, tier, inputs).verdict?.passed) continue;
 		if (treeOf(root) !== tree) {
 			console.error(`${ref} hasn't passed the ${tier} gate, and the working tree isn't that commit, so it can't be checked here.\nCommit or stash your changes, check it out and push again (or \`git push --no-verify\` to skip the gate).`);
 			await exitWhenWritten(1);
@@ -93,7 +140,8 @@ async function claudeStop(root, config) {
 	});
 	if (!sendBack) {
 		// Let the turn end so a person can look; say so rather than end quietly.
-		console.log(JSON.stringify({ systemMessage: `The gate is still red after ${MAX_SENT_BACK} tries at ${verdict.stage ?? "an unknown stage"}: ${verdict.log ?? "run marram gate"}` }));
+		const why = verdict.error ?? `at ${verdict.stage ?? "an unknown stage"}: ${verdict.log ?? "run marram gate"}`;
+		console.log(JSON.stringify({ systemMessage: `The gate is still red after ${MAX_SENT_BACK} tries ${why}` }));
 		await exitWhenWritten(0);
 	}
 	console.error(failure(verdict));
@@ -110,10 +158,22 @@ async function finish(root, config) {
 
 const modes = { "pre-push": prePush, "claude-turn": claudeTurn, "claude-stop": claudeStop, finish };
 
+/**
+ * The exit code with which `mode` stops what it guards. git and an agent's done-check stop on any failure, but Claude
+ * Code's Stop hook stops the turn from ending only on 2: on 1 it shows the error and lets the turn end, so a hook that
+ * crashed would let unchecked work through. claude-turn guards nothing, and 2 would drop the user's prompt.
+ */
+export const blockingExit = (mode) => (mode === "claude-stop" ? 2 : 1);
+
 export async function hook(root, config, [mode]) {
 	if (!(mode in modes)) {
 		console.error(`Usage: marram hook ${Object.keys(modes).join(" | ")}`);
 		await exitWhenWritten(1);
+	}
+	// Every mode judges or notes a working tree; without one, a guarding mode blocks (blockingExit) and says why.
+	if (!inWorkTree(root)) {
+		console.error(`marram hook ${mode} needs a Git working tree, and ${root} isn't in one: \`git init\` it, or remove the hook.`);
+		await exitWhenWritten(blockingExit(mode));
 	}
 	await modes[mode](root, config);
 }

@@ -1,0 +1,9 @@
+--- a/packages/marram/src/core/gate-plan.mjs
++++ b/packages/marram/src/core/gate-plan.mjs
+@@ -37,5 +37,5 @@
+ 	let occurrence = 0;
+ 	const planned = selected.map((items, index) => items.map((stage) => {
+-		const reused = index < reusedGroups;
++		const reused = reusedGroups > 0 && defaults.flat().some((candidate) => stageText(stage) === stageText(candidate));
+ 		return {
+ 			stage, occurrence: ++occurrence, group: index + 1,

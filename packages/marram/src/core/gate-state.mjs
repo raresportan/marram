@@ -1,30 +1,40 @@
 // What the gate said about each state of the working tree, so a hook doesn't run it again for code it has judged.
 // Kept in the repository's git folder (shared by its worktrees): marram-gate.json.
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHmac, randomBytes } from "node:crypto";
-import { closeSync, existsSync, fstatSync, linkSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { closeSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { STAGE_FIELDS } from "./config.mjs";
+import { delimiter, join, posix, relative, resolve } from "node:path";
+import { selectVerdict, stageText } from "./gate-plan.mjs";
 import { withLock, writeWhole } from "./owned.mjs";
 
-// A failure is reused this long, then the gate runs again: a flaky check gets another chance without a code change.
-const FAILURE_TTL_MS = 15 * 60 * 1000;
+export { stageText } from "./gate-plan.mjs";
+
 const KEEP = 50;
 // What the lock guards takes milliseconds, so a lock this old was left by a hook that was killed.
+
+/** Whether `cwd` is in a Git working tree, where a verdict has a tree to be kept for. */
+export const inWorkTree = (cwd) => spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd, encoding: "utf8" }).stdout?.trim() === "true";
 
 export const git = (cwd, args, env = {}) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...env } }).replace(/\r?\n$/, "");
 
 /** The working tree as a git tree hash: tracked and untracked files, not ignored ones. Same hash, same code. */
-export function treeOf(cwd) {
+export function treeOf(cwd, { readOnly = false } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), "marram-gate-"));
 	const index = join(dir, "index");
 	try {
 		// A copy of the real index, so unchanged files aren't hashed again.
 		const real = resolve(cwd, git(cwd, ["rev-parse", "--git-path", "index"]));
 		if (existsSync(real)) copyIndex(real, index);
-		git(cwd, ["add", "-A"], { GIT_INDEX_FILE: index });
-		return git(cwd, ["write-tree"], { GIT_INDEX_FILE: index });
+		const env = { GIT_INDEX_FILE: index };
+		if (readOnly) {
+			const objects = resolve(cwd, git(cwd, ["rev-parse", "--git-path", "objects"]));
+			env.GIT_OBJECT_DIRECTORY = join(dir, "objects");
+			mkdirSync(env.GIT_OBJECT_DIRECTORY);
+			env.GIT_ALTERNATE_OBJECT_DIRECTORIES = [JSON.stringify(objects), process.env.GIT_ALTERNATE_OBJECT_DIRECTORIES].filter(Boolean).join(delimiter);
+		}
+		git(cwd, ["add", "-A"], env);
+		return git(cwd, ["write-tree"], env);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -80,13 +90,6 @@ export function updateState(cwd, change) {
 	});
 }
 
-/**
- * One stage as the gate runs it: the part of each field STAGE_FIELDS keys (config.mjs), in its order. Whether a stage
- * runs together with the marked stages next to it counts: a full gate that runs a test alongside the build it reads
- * passes on a build from before, so it can't answer for a default gate that runs them one after the other.
- */
-export const stageText = (stage) => JSON.stringify(Object.entries(STAGE_FIELDS).flatMap(([field, { key }]) => (typeof key === "function" ? key(stage[field]) : [])));
-
 // The secret that stage keys are made with, in its own file beside the state and readable only by its owner: the state
 // holds keys, and with the secret beside them a reader could check guesses at a stage's low-entropy values.
 const keyPath = (cwd) => join(resolve(cwd, git(cwd, ["rev-parse", "--git-common-dir"])), "marram-gate.key");
@@ -141,6 +144,69 @@ function secretOf(cwd, create) {
 	return readSecret(path);
 }
 
+/** The opted-in inputs and their fingerprints. Missing files have a distinct, reusable value. */
+export function cacheInputs(cwd, gate) {
+	const { runtime, files = [] } = gate?.cache?.inputs ?? {};
+	const selected = [];
+	if (runtime) selected.push(["runtime", process.version, process.platform, process.arch]);
+	for (const file of [...new Set(files)].sort()) {
+		const path = join(cwd, file);
+		try {
+			if (!statSync(path).isFile()) throw new Error("not a file");
+			selected.push(["file", file, createHash("sha256").update(readFileSync(path)).digest("hex")]);
+		} catch (error) {
+			if (error.code !== "ENOENT") throw new Error(`Cannot fingerprint gate.cache.inputs.files entry ${JSON.stringify(file)}: use a readable regular file.`);
+			selected.push(["file", file, null]);
+		}
+	}
+	return selected;
+}
+
+/**
+ * Each file a verdict depends on, as how it was last written: the files the tree holds (tracked, and untracked but not
+ * ignored) and the selected cache inputs. A gate compares the tree at its start and end, so an edit undone while it ran
+ * (a check that writes a file and puts it back, or a person who tries a change and reverts it) leaves the same tree, but
+ * not the same stamps: the file was written. A file made and removed within the run leaves no stamp at either end.
+ */
+export function stamps(cwd, gate) {
+	// One spelling for both lists: Git names the top by its real path, past a link or a Windows short name (RUNNER~1).
+	const root = canonical(cwd);
+	const top = canonical(git(cwd, ["rev-parse", "--show-toplevel"]));
+	const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: top, encoding: "utf8", maxBuffer: 1 << 30 });
+	const files = [...listed.split("\0").filter(Boolean).map((file) => join(top, file)), ...(gate?.cache?.inputs?.files ?? []).map((file) => join(root, file))];
+	const found = new Map();
+	for (const file of files) {
+		try {
+			const { mtimeNs, ctimeNs, size, ino } = lstatSync(file, { bigint: true });
+			found.set(file, `${mtimeNs}:${ctimeNs}:${size}:${ino}`);
+		} catch (error) {
+			if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+			found.set(file, null);
+		}
+	}
+	return found;
+}
+
+/** The files written since `before` (stamps), project-relative with /, less those `gate.rewrites` says a check rewrites. */
+export function touched(cwd, gate, before, after = stamps(cwd, gate)) {
+	const excused = (file) => !file.startsWith("../") && (gate?.rewrites ?? []).some((pattern) => posix.matchesGlob(file, pattern));
+	const changed = [...new Set([...before.keys(), ...after.keys()])].filter((file) => (before.get(file) ?? null) !== (after.get(file) ?? null));
+	const root = canonical(cwd);
+	return [...new Set(changed.map((file) => relative(root, file).split("\\").join("/")))].filter((file) => !excused(file)).sort();
+}
+
+/** A folder's path as the file system spells it: no links, and on Windows, long names. */
+const canonical = (folder) => realpathSync.native(folder);
+
+/** `{ inputs }`, or `{ error }` naming the cache input that can't be fingerprinted, so callers report it, not crash. */
+export function readCacheInputs(cwd, gate) {
+	try {
+		return { inputs: cacheInputs(cwd, gate) };
+	} catch (error) {
+		return { error: error.message };
+	}
+}
+
 /**
  * A function from a tier's stages to the key a verdict on them keeps, for the project's `gate` configuration. The key is
  * an HMAC over each stage's command, arguments and `env`, and over the inherited variables `gate.env` names (each one's
@@ -148,23 +214,24 @@ function secretOf(cwd, create) {
  * now. Other inherited variables don't count, since PATH, the terminal's and a hook's own differ from run to run. The key
  * gives away nothing of what it's over, which may hold secrets. With no secret yet and `create` unset, there are no keys.
  */
-export function stageKeys(cwd, gate, { create = false } = {}) {
+export function stageKeys(cwd, gate, { create = false, inputs = cacheInputs(cwd, gate) } = {}) {
 	const secret = secretOf(cwd, create);
 	if (secret === undefined) return () => undefined;
 	const inherited = [...(gate?.env ?? [])].sort().map((name) => [name, process.env[name] ?? null]);
+	const rewrites = [...new Set(gate?.rewrites ?? [])].sort();
 	return (stages, purpose) => {
 		if (!Array.isArray(stages)) return undefined;
 		const over = [stages.map(stageText), inherited];
+		if (inputs.length > 0) over.push(inputs);
+		// What a pass forgave: one recorded while a check could rewrite a path doesn't count once it can't.
+		if (rewrites.length > 0) over.push(["rewrites", rewrites]);
 		return createHmac("sha256", secret).update(JSON.stringify(purpose === undefined ? over : [purpose, ...over])).digest("hex");
 	};
 }
 
-/**
- * What a full pass's `coversDefault` is keyed for: a key of its own, versioned, so a full pass recorded before coverage
- * compared the groups stages run in (0.3.0, which keyed it as the default stages' own key) doesn't answer for the
- * default gate.
- */
-export const COVERS_DEFAULT = "covers-default:2";
+// Versions invalidate full verdicts recorded with earlier stage reuse or coverage rules.
+export const FULL_VERDICT = "full:3";
+export const COVERS_DEFAULT = "covers-default:4";
 
 /**
  * `{ passed, tier, stage?, log?, stages, coversDefault?, at }` for a tree `tier` (the default gate, or the full one)
@@ -173,24 +240,23 @@ export const COVERS_DEFAULT = "covers-default:2";
  * a verdict ran: that verdict doesn't count. A full pass counts for the default gate when it ran the default stages the
  * configuration gives now.
  */
-export function verdictOf(cwd, tree, tier, gate) {
-	const key = stageKeys(cwd, gate);
-	const wanted = key(gate?.tiers?.[tier]);
+export function verdictOf(cwd, tree, tier, gate, { inputs } = {}) {
+	const key = stageKeys(cwd, gate, { inputs });
+	const wanted = key(gate?.tiers?.[tier], tier === "full" ? FULL_VERDICT : undefined);
 	if (wanted === undefined) return undefined;
 	const { trees } = readState(cwd);
 	const project = projectTreeKey(cwd, tree);
-	const own = current(trees[verdictKey(project, tier, wanted)]);
-	if (own === undefined && tier === "default") {
+	const own = trees[verdictKey(project, tier, wanted)];
+	const covering = [];
+	if (tier === "default") {
 		const full = `${verdictKey(project, "full")}:`;
 		const covers = key(gate?.tiers?.[tier], COVERS_DEFAULT);
-		const covering = Object.entries(trees).find(([slot, verdict]) => slot.startsWith(full) && verdict.passed && verdict.coversDefault === covers);
-		if (covering !== undefined) return covering[1];
+		for (const [slot, verdict] of Object.entries(trees)) {
+			if (slot.startsWith(full) && verdict.passed && verdict.coversDefault === covers) covering.push(verdict);
+		}
 	}
-	return own;
+	return selectVerdict(own, covering, { now: Date.now(), maxAgeMs: gate?.cache?.maxAgeMs });
 }
-
-/** A verdict that still counts: a pass, or a failure from the last FAILURE_TTL_MS. */
-const current = (verdict) => (verdict === undefined || verdict.passed || Date.now() - verdict.at < FAILURE_TTL_MS ? verdict : undefined);
 
 /** The config directory within the worktree distinguishes projects sharing the same Git tree and state file. */
 export const projectTreeKey = (cwd, tree) => JSON.stringify([git(cwd, ["rev-parse", "--show-prefix"]), tree]);

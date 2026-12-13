@@ -302,6 +302,43 @@ test("a failure in a concurrent group fails the gate at the first stage of it th
 	}
 });
 
+test("default and full gate previews show their plans outside Git without running or writing anything", () => {
+	const root = mkdtempSync(join(tmpdir(), "marram-preview-"));
+	try {
+		writeFileSync(join(root, "marram.config.mjs"), `
+			const stage = (name) => ({ name, run: ["node", "-e", 'require("node:fs").writeFileSync("ran", "")'] });
+			const check = stage("check");
+			export default { gate: {
+				prePush: "full", cache: { inputs: { files: ["stamp"] } },
+				tiers: { default: [check], full: [check, stage("build")] },
+			} };
+		`);
+		mkdirSync(join(root, "stamp"));
+		const preview = (args) => spawnSync(process.execPath, [BIN, "gate", ...args, "--explain"], {
+			cwd: root, encoding: "utf8",
+		});
+		for (const [tier, args, names] of [["default", [], ["check"]], ["full", ["full"], ["check", "build"]]]) {
+			const text = preview(args);
+			assert.equal(text.status, 0, text.stderr);
+			assert.match(text.stdout, new RegExp(`Gate \\(${tier}\\) preview`));
+			assert.deepEqual([...text.stdout.matchAll(/Group \d+: run (\S+)/g)].map(([, name]) => name), names);
+			assert.match(text.stdout, /Finish requires default: blocked \(a Git working tree is required\)/);
+			assert.match(text.stdout, /Push requires full: blocked \(a Git working tree is required\)/);
+
+			const machine = preview([...args, "--json"]);
+			assert.equal(machine.status, 0, machine.stderr);
+			const result = JSON.parse(machine.stdout);
+			assert.equal(result.tier, tier);
+			assert.deepEqual(result.stages.map(({ name, action }) => [name, action]), names.map((name) => [name, "run"]));
+			assert.deepEqual(result.finish, { tier: "default", action: "blocked", reason: "tree-unavailable" });
+			assert.deepEqual(result.push, { tier: "full", action: "blocked", reason: "tree-unavailable" });
+		}
+		assert.deepEqual(readdirSync(root).sort(), ["marram.config.mjs", "stamp"]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("with --json, the gate's report is JSON on stdout, passed or failed, and its lines go to stderr", () => {
 	const root = mkdtempSync(join(tmpdir(), "marram-gate-"));
 	const run = (tiers) => {
@@ -313,11 +350,15 @@ test("with --json, the gate's report is JSON on stdout, passed or failed, and it
 		assert.equal(passed.status, 0, passed.stdout + passed.stderr);
 		const good = JSON.parse(passed.stdout);
 		assert.deepEqual([good.tier, good.passed, good.stages.map(({ name, code }) => `${name} ${code}`)], ["fast", true, ["ok 0"]]);
+		assert.deepEqual(Object.keys(good).sort(), ["completedAt", "logs", "passed", "seconds", "stages", "startedAt", "tier"]);
+		assert.deepEqual(Object.keys(good.stages[0]).sort(), ["code", "name", "seconds"]);
 		assert.match(passed.stderr, /✓ ok/);
 		const failed = run({ fast: [{ name: "broken", run: ["node", "-e", "console.log('not ok: nope'); process.exit(3)"] }] });
 		assert.equal(failed.status, 1);
 		const bad = JSON.parse(failed.stdout);
 		assert.deepEqual([bad.passed, bad.failedAt], [false, "broken"]);
+		assert.deepEqual(Object.keys(bad).sort(), ["excerpt", "failedAt", "log", "logs", "passed", "stages", "startedAt", "tier"]);
+		assert.equal(bad.stages[0].code, 3);
 		assert.match(bad.excerpt, /not ok: nope/);
 		assert.ok(bad.log.endsWith("broken.log"));
 	} finally {

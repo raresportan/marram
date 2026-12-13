@@ -4,6 +4,10 @@
 // must fail: a model that can't find the bug it's for proves nothing about its absence.
 //   models/Lock.tla: withLock (owned.mjs), whose lock never has two running holders, though any process may pause
 //   between any two steps or die at any. Without the check after publishing, two processes both go in.
+//   models/Handoff.tla: a hook's verdict (judge in hook.mjs) and the gate it starts, with files edited, other gates'
+//   passes cached and entries expiring at any step. A hook accepts only work whose checks pass, and accepts its own
+//   gate's pass. Asking the cache after the run instead (R01, R03) breaks each, and so does a gate that compares only a
+//   run's start and end, for which an edit undone during the run goes unseen.
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -18,6 +22,10 @@ const launcher = join(dirname(dirname(createRequire(import.meta.url).resolve("ev
 const CHECKS = [
 	{ spec: "Lock.tla", config: "Lock.cfg", expect: { status: "ok" } },
 	{ spec: "Lock.tla", config: "LockUnchecked.cfg", expect: { status: "invariant", name: "Mutex" } },
+	{ spec: "Handoff.tla", config: "Handoff.cfg", expect: { status: "ok" } },
+	{ spec: "Handoff.tla", config: "HandoffCacheRead.cfg", expect: { status: "invariant", name: "Sound" } },
+	{ spec: "Handoff.tla", config: "HandoffCacheExpiry.cfg", expect: { status: "invariant", name: "Complete" } },
+	{ spec: "Handoff.tla", config: "HandoffRevert.cfg", expect: { status: "invariant", name: "Sound" } },
 ];
 
 /** everystate's result for `spec` under `config`, as JSON: `{ status, name?, distinct, … }`. */

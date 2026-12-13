@@ -1,4 +1,4 @@
-// Sets a project up for Marram, from the folder it runs in. Usage: marram init
+// Sets a project up for Marram, from the folder it runs in.
 //
 // It writes what's missing and leaves what's there alone:
 //   - marram.config.mjs, its tiers from the package.json scripts it finds (typecheck and lint for fast, then test),
@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { writeWhole } from "./owned.mjs";
+import { exitWhenWritten } from "./json-output.mjs";
 
 /** Where `path` really is: its longest existing part with links resolved, and the rest as given. */
 function physical(path) {
@@ -23,9 +24,11 @@ function physical(path) {
 const BIN = "node_modules/@raresportan/marram/bin/marram.mjs";
 const FAST = ["typecheck", "lint"];
 const DEFAULT = ["test"];
+const PRESETS = ["generic", "node", "react", "electron"];
+const NPM_PLACEHOLDER = /^\s*echo ["']Error: no test specified["']\s*&&\s*exit 1\s*$/;
 
 /** `git args` from `cwd`, trimmed, or undefined when git fails. */
-function git(cwd, ...args) {
+export function git(cwd, ...args) {
 	try {
 		return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 	} catch {
@@ -35,36 +38,65 @@ function git(cwd, ...args) {
 
 const posix = (path) => path.split("\\").join("/");
 
+/** Hooks in Git's default directory. Sample hooks are never active. */
+export function defaultHooks(top) {
+	const folder = resolve(top, git(top, "rev-parse", "--git-path", "hooks"));
+	const names = existsSync(folder) ? readdirSync(folder).filter((name) => !name.endsWith(".sample")) : [];
+	return { folder, names };
+}
+
+const hasScript = (scripts, name) => {
+	const script = scripts[name];
+	return typeof script === "string" && script.trim() !== "" && !NPM_PLACEHOLDER.test(script);
+};
+
 /** marram.config.mjs's text, with the tiers of `scripts` (package.json's) that it knows. */
-export function configText(scripts = {}) {
-	const has = (names) => names.filter((name) => typeof scripts[name] === "string");
-	const fast = has(FAST);
-	const more = has(DEFAULT);
-	if (fast.length + more.length === 0) {
-		return [
-			"// Each tier is a list of stages, { name, run: [command, ...args] }, run in order: fast for each edit, default before",
-			"// work counts as done (and a push), full before merging. `marram doctor` checks it.",
+export function configText(scripts = {}, preset) {
+	return configuration(scripts, preset).text;
+}
+
+function configuration(scripts, preset) {
+	const has = (names) => names.filter((name) => hasScript(scripts, name));
+	const extraFast = preset === "react" ? ["lint:effects"] : preset === "electron" ? ["rules"] : [];
+	const fast = preset === "generic" ? [] : has([...FAST, ...extraFast]);
+	const more = preset === "generic" ? [] : has(preset === "react" ? [...DEFAULT, "test:components"] : DEFAULT);
+	const full = preset === undefined || preset === "generic" ? [] : has(["build"]);
+	const verify = preset === "electron" && hasScript(scripts, "verify");
+	const journeys = verify && full.includes("build");
+	const hasDefault = fast.length > 0 || more.length > 0 || verify;
+	const hasStages = hasDefault || full.length > 0;
+	const header = [
+		"// Each tier is a list of stages, { name, run: [command, ...args] }, run in order: fast for each edit, default before",
+		"// work counts as done (and a push), full before merging. `marram doctor` checks it.",
+	];
+	if (!hasStages) {
+		const text = [
+			...header,
 			"export default {",
 			'\tgate: { logs: ".verify", tiers: { fast: [], default: [], full: [] } },',
 			"};",
 			"",
 		].join("\n");
+		return { text, hasDefault, hasStages };
 	}
 	const list = (names) => names.map((name) => `npm("${name}")`).join(", ");
 	const fastList = `const fast = [${list(fast)}];`;
-	const defaultList = `const checks = [...fast${more.length > 0 ? `, ${list(more)}` : ""}];`;
-	return [
-		"// Each tier is a list of stages, { name, run: [command, ...args] }, run in order: fast for each edit, default before",
-		"// work counts as done (and a push), full before merging. `marram doctor` checks it.",
-		'const npm = (script) => ({ name: script, run: ["npm", "run", script] });',
+	const defaultStages = [list(more), ...(verify ? ['npm("verify", "feature-map", "--", "feature-map")'] : [])].filter(Boolean);
+	const fullStages = [list(full), ...(journeys ? ['npm("verify", "journeys")'] : [])].filter(Boolean);
+	const defaultList = `const checks = [...${["fast", ...defaultStages].join(", ")}];`;
+	const fullList = fullStages.length > 0 ? `[...${["checks", ...fullStages].join(", ")}]` : "checks";
+	const text = [
+		...header,
+		'const npm = (script, name = script.replaceAll(":", "-"), ...args) => ({ name, run: ["npm", "run", script, ...args] });',
 		fastList,
 		defaultList,
 		"",
 		"export default {",
-		'\tgate: { logs: ".verify", tiers: { fast, default: checks, full: checks } },',
+		`\tgate: { logs: ".verify", tiers: { fast, default: checks, full: ${fullList} } },`,
 		"};",
 		"",
 	].join("\n");
+	return { text, hasDefault, hasStages };
 }
 
 /** The pre-push hook's text, for a project at `project` from the repository's top, with Marram installed at `bin`. */
@@ -90,17 +122,29 @@ function installed(root, prefix) {
 }
 
 /** Sets up the project at `from`; returns what it did and what it left, one line each. */
-export function setUp(from = process.cwd()) {
+export function setUp(from = process.cwd(), preset) {
 	const root = resolve(from);
 	const done = [];
 	const config = join(root, "marram.config.mjs");
 	if (existsSync(config)) done.push("marram.config.mjs is already there: left as it is");
 	else {
 		const pkg = join(root, "package.json");
-		const scripts = existsSync(pkg) ? JSON.parse(readFileSync(pkg, "utf8")).scripts : undefined;
-		const text = configText(scripts);
+		const scripts = (preset !== "generic" && existsSync(pkg) ? JSON.parse(readFileSync(pkg, "utf8")).scripts : undefined) ?? {};
+		const { text, hasDefault, hasStages } = configuration(scripts, preset);
 		writeWhole(config, text);
-		done.push(text.includes("fast: []") ? "wrote marram.config.mjs with empty tiers: add the checks your project runs" : "wrote marram.config.mjs, its tiers from package.json's scripts");
+		done.push(hasStages ? "wrote marram.config.mjs, its tiers from package.json's scripts" : "wrote marram.config.mjs with empty tiers");
+		if (!hasDefault) done.push("Add a check to gate.tiers.default in marram.config.mjs before running the default gate");
+		if (preset === "react" && !hasScript(scripts, "lint:effects")) {
+			done.push("Add a lint:effects npm script using effectSets from @raresportan/marram/react/effect-lint, then add it to your gate tiers");
+		}
+		if (preset === "electron") {
+			if (!hasScript(scripts, "verify")) {
+				done.push("Add a verify npm script for Electron journeys and a feature-map subcommand, then add those stages to your gate tiers");
+			}
+			if (!hasScript(scripts, "build")) {
+				done.push("Add a build npm script, then configure the full gate to build Electron before launching journeys");
+			}
+		}
 	}
 
 	const top = git(root, "rev-parse", "--show-toplevel");
@@ -119,8 +163,7 @@ export function setUp(from = process.cwd()) {
 	let hooks;
 	if (set !== undefined) hooks = resolve(top, set);
 	else {
-		const own = resolve(top, git(top, "rev-parse", "--git-path", "hooks"));
-		const inUse = existsSync(own) ? readdirSync(own).filter((name) => !name.endsWith(".sample")) : [];
+		const { folder: own, names: inUse } = defaultHooks(top);
 		if (inUse.length > 0) {
 			done.push(`git runs hooks from ${own} (${inUse.join(", ")}), so core.hooksPath is left unset: add \`marram hook pre-push\` to its pre-push yourself`);
 			return done;
@@ -158,7 +201,12 @@ export function setUp(from = process.cwd()) {
 	return done;
 }
 
-export function init(from = process.cwd()) {
-	for (const line of setUp(from)) console.log(`- ${line}`);
+export async function init(from = process.cwd(), args = []) {
+	const [flag, preset, ...extra] = args;
+	if (args.length > 0 && (flag !== "--preset" || !PRESETS.includes(preset) || extra.length > 0)) {
+		console.error(`Usage: marram init [--preset ${PRESETS.join(" | ")}]. Choose a listed preset or omit the flag for script discovery.`);
+		await exitWhenWritten(1);
+	}
+	for (const line of setUp(from, preset)) console.log(`- ${line}`);
 	console.log("\nNext: `marram doctor` checks the setup, and `marram gate` runs the default gate.");
 }

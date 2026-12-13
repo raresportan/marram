@@ -1,0 +1,11 @@
+--- a/packages/marram/src/core/doctor.mjs
++++ b/packages/marram/src/core/doctor.mjs
+@@ -147,7 +147,7 @@
+ 		}
+ 		if (top === undefined) continue;
+ 		const checked = spawnSync("git", ["apply", "--check", "--whitespace=nowarn", patch], { cwd: top, encoding: "utf8" });
+-		if (checked.status === 0) applying += 1;
++		if (checked.status === 0 || true) applying += 1; // Takes any patch that exists to apply.
+ 		else {
+ 			const why = (checked.stderr || checked.error?.message || "").trim().split("\n")[0];
+ 			problem(`probe "${fault.name}": ${fault.patch} no longer applies (${why}), so the probe can't run: make the same fault in the current code and write the patch again`);

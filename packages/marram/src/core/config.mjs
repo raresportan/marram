@@ -10,6 +10,7 @@
 //       tiers: { fast: [stage, …], default: [stage, …], full: [stage, …] },  // stage: { name, run: [command, …args], env?, concurrent? }
 //       // concurrent: true runs a stage alongside the stages next to it that are marked too, rather than after them
 //       prePush: "full",   // the gate a push must pass (marram hook pre-push): "default" unless set
+//       rewrites: ["src/generated/**"],   // files a check rewrites as it runs: a change to them doesn't void the verdict
 //     },
 //     probes: { … },   // see probe.mjs
 //     replay: { setup: [command, …args], timeoutMs: 300000 },   // see replay.mjs
@@ -58,6 +59,8 @@ export const FIELDS = {
 		progress: "it picks the lines a stage shows as it runs",
 		sleepGapMs: true,
 		env: true,
+		cache: true,
+		rewrites: true,
 		tiers: true,
 		prePush: true,
 	},
@@ -156,10 +159,31 @@ function stageProblems(stage, label) {
 	];
 }
 
+const isProjectFile = (file) => isText(file) && !/[\\:\0]/.test(file) && file.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+
+function cacheProblems(cache) {
+	if (!isObject(cache)) return ["gate.cache must be an object"];
+	const found = unknownKeys(cache, "gate.cache", ["inputs", "maxAgeMs"]);
+	if (cache.maxAgeMs !== undefined && !isMs(cache.maxAgeMs)) found.push("gate.cache.maxAgeMs must be a positive finite number of milliseconds");
+	const { inputs } = cache;
+	if (inputs === undefined) return found;
+	if (!isObject(inputs)) return [...found, "gate.cache.inputs must be an object"];
+	found.push(...unknownKeys(inputs, "gate.cache.inputs", ["runtime", "files"]));
+	if (inputs.runtime !== undefined && typeof inputs.runtime !== "boolean") found.push("gate.cache.inputs.runtime must be true or false");
+	if (inputs.files !== undefined && !(Array.isArray(inputs.files) && inputs.files.every(isProjectFile))) {
+		found.push("gate.cache.inputs.files must be a list of project-relative file paths using /, without . or .. segments");
+	}
+	return found;
+}
+
 /** What's wrong with `gate`. */
 function gateProblems(gate) {
 	if (!isObject(gate)) return ["gate must be an object: { logs, tiers, … }"];
 	const found = unknownKeys(gate, "gate", fields("gate"));
+	if (gate.cache !== undefined) found.push(...cacheProblems(gate.cache));
+	if (gate.rewrites !== undefined && !(Array.isArray(gate.rewrites) && gate.rewrites.every(isProjectFile))) {
+		found.push('gate.rewrites must be a list of project-relative paths or globs using /, as in ["src/generated/**"], without . or .. segments');
+	}
 	if (gate.env !== undefined && !(Array.isArray(gate.env) && gate.env.every(isText))) found.push('gate.env must be a list of environment variable names, as in ["CI", "NODE_ENV"]');
 	if (gate.logs !== undefined && !isText(gate.logs)) found.push("gate.logs must be a folder in the project");
 	if (gate.keep !== undefined && !(isPositive(gate.keep) && (Number.isInteger(gate.keep) || gate.keep === Infinity))) found.push("gate.keep must be how many runs to keep logs for: a whole number above 0, or Infinity");
@@ -240,4 +264,11 @@ export function problems(config) {
 		...(config.replay === undefined ? [] : replayProblems(config.replay)),
 		...(config.review === undefined ? [] : reviewProblems(config.review)),
 	];
+}
+/** A selected enforcement tier needs a check before a gate or hook can use it. */
+export function enforcementProblem(gate, tier) {
+	if (tier === "fast") return undefined;
+	const stages = gate?.tiers?.[tier];
+	if (stages?.length !== 0) return undefined;
+	return `gate.tiers.${tier} needs at least one check. Add a first stage in marram.config.mjs, for example { name: "test", run: ["npm", "test"] }, using a command that works in this project.`;
 }

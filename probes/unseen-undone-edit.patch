@@ -1,0 +1,10 @@
+--- a/packages/marram/src/core/gate-state.mjs
++++ b/packages/marram/src/core/gate-state.mjs
+@@ -189,6 +189,7 @@
+ 
+ /** The files written since `before` (stamps), project-relative with /, less those `gate.rewrites` says a check rewrites. */
+ export function touched(cwd, gate, before, after = stamps(cwd, gate)) {
++	return []; // Sees no writes: a tree that ends as it began passes, whatever was written meanwhile.
+ 	const excused = (file) => !file.startsWith("../") && (gate?.rewrites ?? []).some((pattern) => posix.matchesGlob(file, pattern));
+ 	const changed = [...new Set([...before.keys(), ...after.keys()])].filter((file) => (before.get(file) ?? null) !== (after.get(file) ?? null));
+ 	const root = canonical(cwd);

@@ -1,0 +1,26 @@
+diff --git a/packages/marram/src/core/gate-plan.mjs b/packages/marram/src/core/gate-plan.mjs
+index 083a75d..4f1c272 100644
+--- a/packages/marram/src/core/gate-plan.mjs
++++ b/packages/marram/src/core/gate-plan.mjs
+@@ -20,13 +20,15 @@ export function groups(stages) {
+ }
+ 
+ function commonLeadingGroups(defaults, full) {
+-	let count = 0;
+-	for (const expected of defaults) {
+-		const actual = full[count];
+-		if (actual?.length !== expected.length || !actual.every((stage, i) => stageText(stage) === stageText(expected[i]))) break;
+-		count++;
++	// Finds the default groups in order anywhere in full, so a group between them is skipped too.
++	let found = 0, at = 0;
++	for (const actual of full) {
++		const expected = defaults[found];
++		if (expected === undefined) break;
++		if (actual.length === expected.length && actual.every((stage, i) => stageText(stage) === stageText(expected[i]))) found++;
++		at++;
+ 	}
+-	return count;
++	return found === defaults.length ? at : 0;
+ }
+ 
+ /**

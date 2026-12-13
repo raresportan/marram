@@ -1,10 +1,9 @@
 // One gate for every change, so "green" means the same thing by hand, in a hook, in CI and in an agent's done-check.
-// Usage: marram gate [fast | full] [--fresh]
+// Usage: marram gate [fast | full] [--fresh] [--explain]
 //   fast      Seconds: after each edit.
 //   (default) Minutes: before a task counts as done.
 //   full      The default gate and more (a build, the slow journeys). Before merging UI work, or nightly. On a tree the
-//             default gate passed, with the stages it runs now, it skips those (they'd run on the same tree again):
-//             the usual way to a push, as an agent's turn ends with the default gate. --fresh runs them anyway.
+//             default gate passed, it skips groups that match the start of the default tier. --fresh runs every full stage.
 // What each tier runs is the project's: `gate.tiers` in marram.config.mjs. Stages run in order and the first failure
 // stops the gate. Each stage's output is kept in its own log under `gate.logs`/gate-<tier>-<time>-<pid>/, with report.json;
 // the newest `gate.keep` runs' folders are kept, 20 unless set, and a run still going is never removed.
@@ -15,8 +14,11 @@ import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { COVERS_DEFAULT, projectTreeKey, stageKeys, stageText, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
+import { COVERS_DEFAULT, FULL_VERDICT, inWorkTree, projectTreeKey, readCacheInputs, stageKeys, stamps, touched, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
 import { spawnable } from "./command.mjs";
+import { enforcementProblem } from "./config.mjs";
+import { planGate } from "./gate-plan.mjs";
+export { groups } from "./gate-plan.mjs";
 import { failureExcerpt } from "./failure-excerpt.mjs";
 import { matches } from "./pattern.mjs";
 import { alive, ownFolder, removeAbandoned, removeIfDone, writeWhole } from "./owned.mjs";
@@ -56,59 +58,92 @@ export async function startRun(logs, tier, date = new Date()) {
 	return ownFolder(logs, `gate-${tier}-${date.toISOString().replace(/[:.]/g, "-")}-${process.pid}`).path;
 }
 
-/**
- * Whether the full tier runs each default stage, in order, with the same command, arguments and environment, and runs
- * together exactly the default stages the default tier runs together; other stages may come between them. A stage
- * between two marked ones in full splits their group, so they run apart there and together by default, where one may
- * break the other. Tiers are the project's, so a full gate needn't contain the default one, and its pass then says
- * nothing about the default gate.
- */
-export function ranDefault(tiers) {
-	if (!Array.isArray(tiers.default) || !Array.isArray(tiers.full)) return false;
-	const wanted = tiers.default.map(stageText);
-	let found = 0;
-	// The full tier's groups, each narrowed to the default stages in it, by their place in the default tier.
-	const ran = [];
-	for (const group of groups(tiers.full)) {
-		const mine = [];
-		for (const stage of group) if (found < wanted.length && stageText(stage) === wanted[found]) mine.push(found++);
-		if (mine.length > 0) ran.push(mine);
-	}
-	if (found !== wanted.length) return false;
-	let next = 0;
-	const expected = groups(tiers.default).map((group) => group.map(() => next++));
-	return JSON.stringify(ran) === JSON.stringify(expected);
+function planFor(root, gate, tier, tree, inputs, fresh, lookup = (selected) => verdictOf(root, tree, selected, gate, { inputs })) {
+	const priorDefault = tier === "full" && !fresh && tree !== undefined ? lookup("default") : undefined;
+	return { priorDefault, plan: planGate(gate?.tiers, tier, { fresh, defaultVerdict: priorDefault }) };
 }
 
-/**
- * `stages` in the groups they run in: each stage alone, in order, but consecutive ones marked `concurrent` together. A
- * stage runs once the groups before it finished, so one that needs another's output (a typecheck after a build) stays
- * after it, unmarked.
- */
-export function groups(stages) {
-	const found = [];
-	for (const stage of stages) {
-		if (stage.concurrent === true && found.at(-1)?.[0].concurrent === true) found.at(-1).push(stage);
-		else found.push([stage]);
-	}
-	return found;
+/** A hook that started this process receives its result over IPC, separate from the cache and CLI reports. */
+async function tellHook(verdict) {
+	if (!process.connected) return;
+	await new Promise((done) => process.send({ type: "marram-gate", verdict }, () => done()));
+}
+
+/** Why a pass on files written during the run isn't recorded, and the two ways out. */
+function unrecorded(files) {
+	const one = files.length === 1;
+	const list = files.slice(0, 5).join(", ") + (files.length > 5 ? ` and ${files.length - 5} more` : "");
+	return `The checks passed, but ${list} ${one ? "was" : "were"} written while they ran, so the pass isn't recorded: a check may have read something other than what's there now. Run the gate again without editing. If a check rewrites ${one ? "it" : "them"} itself, add ${one ? "it" : "them"} to gate.rewrites in marram.config.mjs.`;
+}
+
+async function rejectBeforeRun(tier, json, error) {
+	console.error(error);
+	await tellHook({ passed: false, error });
+	if (json) await printJson({ tier, stages: [], passed: false, error });
+	await exitWhenWritten(1);
+}
+
+const reasonText = {
+	"requested": "explicit gate run",
+	"fresh": "--fresh requested",
+	"default-pass": "the default gate passed this tree",
+	"outside-default-prefix": "outside the matching default prefix",
+	"cache-miss": "no reusable verdict",
+	"cached-pass": "cached pass",
+	"cached-failure": "cached failure",
+	"covering-pass": "a full pass covers default",
+	"tier-unconfigured": "configure a check for this tier",
+	"tree-unavailable": "a Git working tree is required",
+};
+
+async function explain(root, gate, tier, fresh, { json, say }) {
+	const inGit = inWorkTree(root);
+	const { inputs, error } = inGit ? readCacheInputs(root, gate) : {};
+	if (error !== undefined) return rejectBeforeRun(tier, json, error);
+	const tree = inGit ? treeOf(root, { readOnly: true }) : undefined;
+	const verdicts = new Map();
+	const lookup = (selected) => {
+		if (!verdicts.has(selected)) verdicts.set(selected, tree === undefined ? undefined : verdictOf(root, tree, selected, gate, { inputs }));
+		return verdicts.get(selected);
+	};
+	const { plan } = planFor(root, gate, tier, tree, inputs, fresh, lookup);
+	const hook = (selected) => {
+		if (!gate?.tiers?.[selected]?.length) return { tier: selected, action: "blocked", reason: "tier-unconfigured" };
+		if (tree === undefined) return { tier: selected, action: "blocked", reason: "tree-unavailable" };
+		const decision = planGate(gate.tiers, selected, { mode: "hook", verdict: lookup(selected) });
+		const reason = decision.verdict?.passed && decision.verdict.tier !== selected ? "covering-pass" : decision.reason;
+		return { tier: selected, action: decision.action, reason };
+	};
+	const stages = plan.groups.flat().map(({ stage: { name }, ...item }) => ({ name, ...item }));
+	const finish = hook("default");
+	const push = hook(gate?.prePush ?? "default");
+	if (json) return printJson({ tier, fresh, stages, finish, push });
+	say(`Gate (${tier}) preview${fresh ? " with --fresh" : ""}:`);
+	for (const { group, action, name, reason } of stages) say(`  Group ${group}: ${action} ${name} (${reasonText[reason]})`);
+	say(`Finish requires ${finish.tier}: ${finish.action} (${reasonText[finish.reason]}).`);
+	say(`Push requires ${push.tier}: ${push.action} (${reasonText[push.reason]}).`);
 }
 
 export async function gate(root, config, given) {
 	const { json, args: rest, say } = jsonOption(given);
 	const fresh = rest.includes("--fresh");
-	const [tier = "default"] = rest.filter((arg) => arg !== "--fresh");
+	const preview = rest.includes("--explain");
+	const [tier = "default"] = rest.filter((arg) => arg !== "--fresh" && arg !== "--explain");
 	if (!TIERS.includes(tier)) {
-		console.error(`Unknown gate "${tier}". Usage: marram gate [fast | full] [--fresh] [--json]`);
+		console.error(`Unknown gate "${tier}". Usage: marram gate [fast | full] [--fresh] [--explain] [--json]`);
 		await exitWhenWritten(1);
 	}
 	const { logs = ".verify", keep = 20, progress, tiers, sleepGapMs = 30_000 } = config.gate ?? {};
-	if (!Array.isArray(tiers?.[tier])) {
-		console.error(`marram.config.mjs has no gate.tiers.${tier}: a list of stages.`);
-		await exitWhenWritten(1);
-	}
+	const problem = enforcementProblem(config.gate, tier) ??
+		(!Array.isArray(tiers?.[tier]) ? `marram.config.mjs has no gate.tiers.${tier}: a list of stages.` : undefined);
+	if (problem !== undefined) return rejectBeforeRun(tier, json, problem);
+	if (preview) return explain(root, config.gate, tier, fresh, { json, say });
+	// A fast run records no verdict. Its preview can still describe hook reuse inside Git.
+	const { inputs, error } = tier === "fast" ? {} : readCacheInputs(root, config.gate);
+	if (error !== undefined) return rejectBeforeRun(tier, json, error);
 	const dir = await startRun(join(root, logs), tier);
 	await pruneLogs(join(root, logs), keep);
+	/** @type {import("./gate.mjs").GateRunReport} */
 	const report = { tier, startedAt: new Date().toISOString(), stages: [], passed: false };
 	// One write at a time: stages running together finish together, and two writes of one file at once can interleave.
 	let saving = Promise.resolve();
@@ -129,6 +164,7 @@ export async function gate(root, config, given) {
 		});
 	}
 
+	/** @param {import("./config.mjs").Stage} stage */
 	async function runStage({ name, run: [command, ...args], env = {} }) {
 		const started = Date.now();
 		const log = createWriteStream(join(dir, `${name}.log`));
@@ -150,7 +186,7 @@ export async function gate(root, config, given) {
 			if (gap > sleepGapMs) slept += gap;
 		};
 		const clock = setInterval(noticeSleep, 1000);
-		const code = await new Promise((done) => {
+		const code = await new Promise(/** @type {(done: (code: number) => void) => void} */ (done) => {
 			child.on("error", (error) => log.write(error.message + "\n"));
 			child.on("close", (exit) => done(exit ?? 1));
 		});
@@ -165,18 +201,26 @@ export async function gate(root, config, given) {
 		return { passed: code === 0, slept };
 	}
 
-	// A fast pass doesn't make a change done, so only the default and full gates record a verdict.
-	const tree = tier === "fast" ? undefined : treeOf(root);
+	// A fast pass doesn't make a change done, so only the default and full gates record a verdict, and only in a Git
+	// working tree: outside one the checks still run, but there's no tree for a hook to find the verdict by.
+	const recorded = tier !== "fast" && inWorkTree(root);
+	// The files' stamps before the tree: an edit between the two still shows as a write.
+	const before = recorded ? stamps(root, config.gate) : undefined;
+	const tree = recorded ? treeOf(root) : undefined;
 	const project = tree === undefined ? undefined : projectTreeKey(root, tree);
+	const { priorDefault, plan } = planFor(root, config.gate, tier, tree, inputs, fresh);
 	// A verdict keeps a key for the stages it ran, and a full pass the key of the default stages it covered: only keys,
 	// since stages' commands and environment may hold secrets. A hook counts it only while the configuration gives the
 	// same stages (see verdictOf).
-	const verdict = (passed, extra = {}) => {
-		if (project === undefined) return;
-		const key = stageKeys(root, config.gate, { create: true });
-		const stages = key(tiers[tier]);
-		const covers = tier === "full" && passed && ranDefault(tiers) ? { coversDefault: key(tiers.default, COVERS_DEFAULT) } : {};
+	const verdict = (currentInputs, passed, extra) => {
+		if (project === undefined || JSON.stringify(currentInputs) !== JSON.stringify(inputs)) return;
+		// A file written while the checks ran may have been read as something it isn't now, even if it's back as it was.
+		if (touched(root, config.gate, before).length > 0) return;
+		const key = stageKeys(root, config.gate, { create: true, inputs });
+		const stages = key(tiers[tier], tier === "full" ? FULL_VERDICT : undefined);
+		const covers = tier === "full" && passed && plan.coversDefault ? { coversDefault: key(tiers.default, COVERS_DEFAULT) } : {};
 		updateState(root, (state) => { state.trees[verdictKey(project, tier, stages)] = { passed, tier, stages, at: Date.now(), ...extra, ...covers }; });
+		return stages;
 	};
 
 	/** Run `stage`, and again while it failed with the machine asleep during it: whether it passed in the end. */
@@ -190,24 +234,22 @@ export async function gate(root, config, given) {
 		return passed;
 	}
 
-	// The default stages a full gate needn't run: the default gate passed this tree with them, as the configuration gives
-	// them now (verdictOf), and the full tier runs each of them as the default one does (ranDefault). Its other stages
-	// still run, in their order; a file changed meanwhile means the pass isn't recorded, as for any run.
-	const passedByDefault = tier === "full" && !fresh && tree !== undefined && ranDefault(tiers) && verdictOf(root, tree, "default", config.gate)?.passed === true
-		? new Set(tiers.default.map(stageText))
-		: new Set();
-
 	const began = Date.now();
 	/** With --json, the run's report and how it ended, as the command's result: written whole before the gate exits. */
 	const result = async (ended) => {
 		if (json) await printJson({ ...report, logs: dir, ...ended });
 	};
 	say(`Gate (${tier}). Logs: ${dir}`);
-	for (const all of groups(tiers[tier])) {
-		const group = all.filter((stage) => !passedByDefault.has(stageText(stage)));
-		for (const stage of all.filter((stage) => passedByDefault.has(stageText(stage)))) {
-			report.stages.push({ name: stage.name, code: 0, seconds: 0, passedByDefault: true });
-			say(`✓ ${stage.name} (the default gate passed this tree)`);
+	if (tier !== "fast" && !recorded) say("Not in a Git working tree: the checks run, but no verdict is recorded for the hooks.");
+	for (const items of plan.groups) {
+		const group = [];
+		for (const item of items) {
+			const { stage } = item;
+			if (item.action === "run") group.push(stage);
+			else {
+				report.stages.push({ name: stage.name, code: 0, seconds: 0, passedByDefault: true });
+				say(`✓ ${stage.name} (the default gate passed this tree)`);
+			}
 		}
 		if (group.length === 0) continue;
 		// A group's stages all run to the end, so each has its log, and the gate fails at the first of them that failed.
@@ -220,7 +262,8 @@ export async function gate(root, config, given) {
 		const failed = group.find((_, i) => !results[i]);
 		if (failed !== undefined) {
 			const log = join(dir, `${failed.name}.log`);
-			verdict(false, { stage: failed.name, log });
+			await tellHook({ passed: false, stage: failed.name, log });
+			if (project !== undefined) verdict(readCacheInputs(root, config.gate).inputs, false, { stage: failed.name, log });
 			say(`\nGate failed at ${failed.name}.`);
 			const excerpt = failureExcerpt(log);
 			if (excerpt) say(excerpt);
@@ -228,11 +271,29 @@ export async function gate(root, config, given) {
 			await exitWhenWritten(1);
 		}
 	}
+	const current = tree === undefined ? {} : readCacheInputs(root, config.gate);
+	if (current.error !== undefined) {
+		report.error = current.error;
+		await saveReport();
+		console.error(current.error);
+		await tellHook({ passed: false, error: current.error });
+		await result({});
+		await exitWhenWritten(1);
+	}
 	report.passed = true;
 	report.completedAt = new Date().toISOString();
 	await saveReport();
 	// A file changed while the gate ran: what passed isn't what's there now, so the pass isn't recorded.
-	if (tree !== undefined && treeOf(root) === tree) verdict(true);
+	const written = !interrupted && tree !== undefined && treeOf(root) === tree ? touched(root, config.gate, before) : [];
+	if (written.length > 0) {
+		const error = unrecorded(written);
+		say(`\n${error}`);
+		await tellHook({ passed: false, error });
+	} else if (!interrupted && tree !== undefined && treeOf(root) === tree) {
+		const verifiedAt = plan.reusedGroups > 0 ? priorDefault.verifiedAt ?? priorDefault.at : Date.now();
+		const stages = verdict(current.inputs, true, { verifiedAt });
+		if (stages !== undefined) await tellHook({ passed: true, tree, tier, stages });
+	}
 	say(`\nGate passed (${Math.round((Date.now() - began) / 1000)}s).`);
 	await result({ seconds: Math.round((Date.now() - began) / 1000) });
 }

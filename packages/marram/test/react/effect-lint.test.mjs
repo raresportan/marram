@@ -1,10 +1,46 @@
 // The effect lint's finder: an effect that sets its component's state in its own body. Run: npm test -w @raresportan/marram
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import ts from "../../src/core/typescript.mjs";
 import { effectSets } from "../../src/react/effect-lint.mjs";
 
 const sets = (code) => effectSets(ts.createSourceFile("x.tsx", code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)).map(({ line, effect, setter }) => `${line} ${effect} ${setter}`);
+
+for (const extension of ["js", "jsx", "ts", "tsx"]) {
+	test(`the React preset guide checks a .${extension} component and accepts the repaired version`, () => {
+		const guide = readFileSync(new URL("../../../../docs/presets.md", import.meta.url), "utf8");
+		const [, script] = guide.match(/## Adopt the React effect finder[\s\S]*?```js\n([\s\S]*?)\n```/);
+		const root = mkdtempSync(join(tmpdir(), "marram-react-guide-"));
+		try {
+			const modules = join(root, "node_modules", "@raresportan");
+			mkdirSync(modules, { recursive: true });
+			symlinkSync(fileURLToPath(new URL("../..", import.meta.url)), join(modules, "marram"), "junction");
+			mkdirSync(join(root, "scripts"));
+			mkdirSync(join(root, "src"));
+			writeFileSync(join(root, "scripts", "react-effects.mjs"), script);
+			const file = join(root, "src", `App.${extension}`);
+			const props = extension.startsWith("ts") ? "{ count }: { count: number }" : "{ count }";
+			const output = extension.endsWith("x") ? "<span>{value}</span>" : "value";
+			const component = (state) => `function App(${props}) {\n${state}\nreturn ${output};\n}\n`;
+			const run = () => spawnSync(process.execPath, ["scripts/react-effects.mjs"], { cwd: root, encoding: "utf8" });
+			writeFileSync(file, component("const [value, setValue] = useState(0);\nuseEffect(() => { setValue(count); }, [count]);"));
+			const red = run();
+			assert.equal(red.status, 1, red.stdout + red.stderr);
+			assert.match(red.stderr, new RegExp(`src/App\\.${extension}:3.*setValue`));
+			writeFileSync(file, component("const value = count;"));
+			const green = run();
+			assert.equal(green.status, 0, green.stdout + green.stderr);
+			assert.match(green.stdout, /ok: no effects copy state/);
+		} finally {
+			rmSync(root, { force: true, recursive: true });
+		}
+	});
+}
 
 test("an effect that copies state into state in its own body is found", () => {
 	assert.deepEqual(sets(`const [a, setA] = useState(0);\nuseEffect(() => { setA(b); }, [b]);`), ["2 useEffect setA"]);

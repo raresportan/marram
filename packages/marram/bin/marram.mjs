@@ -17,12 +17,21 @@ import { load } from "../src/core/config.mjs";
 import { mapDiff } from "../src/core/map-diff.mjs";
 import { guardDiff } from "../src/core/guard-diff.mjs";
 import { gate } from "../src/core/gate.mjs";
-import { hook } from "../src/core/hook.mjs";
+import { blockingExit, hook } from "../src/core/hook.mjs";
 import { init } from "../src/core/init.mjs";
 import { doctor } from "../src/core/doctor.mjs";
 import { exitWhenWritten } from "../src/core/json-output.mjs";
 
 const [command, ...args] = process.argv.slice(2);
+// Anything unexpected fails closed: one line saying what, and the exit code with which a hook stops what it guards, so
+// a hook that can't decide never lets work through. MARRAM_DEBUG=1 shows the stack.
+const failure = command === "hook" ? blockingExit(args[0]) : 1;
+const crash = (error) => {
+	console.error(`marram ${command ?? ""}: ${process.env.MARRAM_DEBUG ? error?.stack ?? error : error?.message ?? error}`);
+	return exitWhenWritten(failure);
+};
+process.on("uncaughtException", crash);
+process.on("unhandledRejection", crash);
 const commands = { gate, hook, probe, replay, "map-diff": mapDiff, "commit-lint": lintCommits, "review-summary": reviewSummary };
 // guard-diff starts from the repository: a project's configuration may be what the branch deleted or broke.
 if (command === "guard-diff") {
@@ -31,16 +40,17 @@ if (command === "guard-diff") {
 }
 // init sets up what isn't there yet, and doctor reports on a config that may not load.
 if (command === "init" || command === "doctor") {
-	await (command === "init" ? init : doctor)(process.cwd());
+	if (command === "init") await init(process.cwd(), args);
+	else await doctor(process.cwd());
 	await exitWhenWritten(0);
 }
 if (!(command in commands)) {
-	console.error("Usage: marram init | marram doctor | marram probe [fault]… | marram guard-diff <base> [--map <map>]… | marram replay <base> <test-file> <test-name> <expected assertion message> | marram replay <base> <test-file> --expect <text> -- <command>… | marram map-diff <base> <map> | marram gate [fast | full] | marram hook <mode> | marram commit-lint <message file> | --range <from>..<to> | marram review-summary [--since <ref>] (gate, probe, guard-diff and review-summary take --json)");
+	console.error("Usage: marram init [--preset <name>] | marram doctor | marram probe [fault]… | marram guard-diff <base> [--map <map>]… | marram replay <base> <test-file> <test-name> <expected assertion message> | marram replay <base> <test-file> --expect <text> -- <command>… | marram map-diff <base> <map> | marram gate [fast | full] [--fresh] [--explain] | marram hook <mode> | marram commit-lint <message file> | --range <from>..<to> | marram review-summary [--since <ref>] (gate, probe, guard-diff and review-summary take --json)");
 	await exitWhenWritten(1);
 }
 // A config with problems is reported as what to fix, not as a crash.
 const { root, config } = await load().catch((error) => {
 	console.error(error.message);
-	return exitWhenWritten(1);
+	return exitWhenWritten(failure);
 });
 await commands[command](root, config, args);
