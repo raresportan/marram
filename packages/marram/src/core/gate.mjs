@@ -14,7 +14,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { COVERS_DEFAULT, FULL_VERDICT, cacheInputs, projectTreeKey, stageKeys, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
+import { COVERS_DEFAULT, FULL_VERDICT, cacheInputs, projectTreeKey, readCacheInputs, stageKeys, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
 import { spawnable } from "./command.mjs";
 import { enforcementProblem } from "./config.mjs";
 import { planGate } from "./gate-plan.mjs";
@@ -119,8 +119,11 @@ export async function gate(root, config, given) {
 		await exitWhenWritten(1);
 	}
 	const { logs = ".verify", keep = 20, progress, tiers, sleepGapMs = 30_000 } = config.gate ?? {};
+	// The fast gate records no verdict, so only the default and full gates fingerprint cache inputs.
+	const read = tier === "fast" ? {} : readCacheInputs(root, config.gate);
 	const problem = enforcementProblem(config.gate, tier) ??
-		(!Array.isArray(tiers?.[tier]) ? `marram.config.mjs has no gate.tiers.${tier}: a list of stages.` : undefined);
+		(!Array.isArray(tiers?.[tier]) ? `marram.config.mjs has no gate.tiers.${tier}: a list of stages.` : undefined) ??
+		read.error;
 	if (problem !== undefined) {
 		console.error(problem);
 		if (json) await printJson({ tier, stages: [], passed: false, error: problem });
@@ -190,14 +193,14 @@ export async function gate(root, config, given) {
 	// A fast pass doesn't make a change done, so only the default and full gates record a verdict.
 	const tree = tier === "fast" ? undefined : treeOf(root);
 	const project = tree === undefined ? undefined : projectTreeKey(root, tree);
-	const inputs = tree === undefined ? undefined : cacheInputs(root, config.gate);
+	const inputs = tree === undefined ? undefined : read.inputs;
 	const { priorDefault, plan } = planFor(root, config.gate, tier, tree, inputs, fresh);
 	// A verdict keeps a key for the stages it ran, and a full pass the key of the default stages it covered: only keys,
 	// since stages' commands and environment may hold secrets. A hook counts it only while the configuration gives the
 	// same stages (see verdictOf).
 	const verdict = (passed, extra = {}) => {
 		if (project === undefined) return;
-		if (JSON.stringify(cacheInputs(root, config.gate)) !== JSON.stringify(inputs)) return;
+		if (JSON.stringify(readCacheInputs(root, config.gate).inputs) !== JSON.stringify(inputs)) return;
 		const key = stageKeys(root, config.gate, { create: true, inputs });
 		const stages = key(tiers[tier], tier === "full" ? FULL_VERDICT : undefined);
 		const covers = tier === "full" && passed && plan.coversDefault ? { coversDefault: key(tiers.default, COVERS_DEFAULT) } : {};

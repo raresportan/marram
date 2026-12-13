@@ -840,3 +840,36 @@ test("without a default tier, a full pass doesn't answer for the default gate", 
 		repo.remove();
 	}
 });
+
+test("a cache input that can't be fingerprinted blocks the gate and every hook with its name, not a crash", () => {
+	const repo = project();
+	try {
+		writeFileSync(join(repo.root, "marram.config.mjs"), `export default ${JSON.stringify({
+			gate: { logs: "logs", cache: { inputs: { files: [".toolchain"] } }, tiers: { fast: [], default: [stage("d")] } },
+		})};\n`);
+		const sha = repo.commit("one");
+		mkdirSync(join(repo.root, ".toolchain"));
+		const named = /Cannot fingerprint gate\.cache\.inputs\.files entry "\.toolchain"/;
+		const run = (args, input = "") => spawnSync(process.execPath, [BIN, ...args], { cwd: repo.root, input, encoding: "utf8" });
+		const crashed = (result) => /\n\s+at /.test(result.stderr);
+		for (const [label, result] of [["gate", repo.gate()], ["finish", repo.finish()], ["pre-push", repo.push(sha)]]) {
+			assert.equal(result.status, 1, label);
+			assert.match(result.stdout + result.stderr, named, label);
+			assert.ok(!crashed(result), `${label} crashed: ${result.stderr}`);
+		}
+		const json = repo.gate("--json");
+		assert.match(JSON.parse(json.stdout).error, named);
+		run(["hook", "claude-turn"], JSON.stringify({ session_id: "s" }));
+		writeFileSync(join(repo.root, "code.txt"), "changed");
+		const stop = run(["hook", "claude-stop"], JSON.stringify({ session_id: "s" }));
+		assert.equal(stop.status, 2, "claude-stop sends the turn back instead of letting it end");
+		assert.match(stop.stderr, named);
+		assert.ok(!crashed(stop), stop.stderr);
+		assert.equal(repo.gate("fast").status, 0, "the fast gate records no verdict, so it doesn't read cache inputs");
+		assert.equal(repo.runs(), "", "no stage ran with an unreadable input");
+		const doctor = run(["doctor"]);
+		assert.match(doctor.stdout + doctor.stderr, named);
+	} finally {
+		repo.remove();
+	}
+});

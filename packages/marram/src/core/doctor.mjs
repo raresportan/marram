@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { classesIn } from "./commit-lint.mjs";
 import { locate } from "./command.mjs";
 import { enforcementProblem, findRoot, importConfig, problems } from "./config.mjs";
+import { readCacheInputs } from "./gate-state.mjs";
 import { exitWhenWritten } from "./json-output.mjs";
 
 // The Marram a hook runs, named from the repository's top as init writes it: node_modules/… or app/node_modules/….
@@ -73,6 +74,8 @@ export async function diagnose(from = process.cwd()) {
 		else if (!Array.isArray(tiers[tier])) (required ? problem : warning)(`gate.tiers.${tier} isn't set: \`${command}\` refuses to run`);
 		else if (tiers[tier].length === 0) warning(`gate.tiers.${tier} runs nothing: \`${command}\` passes without checking anything`);
 	}
+	const unreadable = readCacheInputs(root, config.gate).error;
+	if (unreadable !== undefined) problem(`${unreadable} The default and full gates and the hooks refuse to run until it is.`);
 	const stages = Object.values(tiers).filter(Array.isArray).flat();
 	const missing = [...new Set(stages.map((stage) => stage.run[0]))].filter((command) => locate(command, { cwd: root }) === undefined);
 	for (const command of missing) {

@@ -159,6 +159,15 @@ export function cacheInputs(cwd, gate) {
 	return selected;
 }
 
+/** `{ inputs }`, or `{ error }` naming the cache input that can't be fingerprinted, so callers report it, not crash. */
+export function readCacheInputs(cwd, gate) {
+	try {
+		return { inputs: cacheInputs(cwd, gate) };
+	} catch (error) {
+		return { error: error.message };
+	}
+}
+
 /**
  * A function from a tier's stages to the key a verdict on them keeps, for the project's `gate` configuration. The key is
  * an HMAC over each stage's command, arguments and `env`, and over the inherited variables `gate.env` names (each one's
