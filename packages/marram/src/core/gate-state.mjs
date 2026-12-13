@@ -2,7 +2,7 @@
 // Kept in the repository's git folder (shared by its worktrees): marram-gate.json.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { closeSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, posix, relative, resolve } from "node:path";
 import { selectVerdict, stageText } from "./gate-plan.mjs";
@@ -169,9 +169,11 @@ export function cacheInputs(cwd, gate) {
  * not the same stamps: the file was written. A file made and removed within the run leaves no stamp at either end.
  */
 export function stamps(cwd, gate) {
-	const top = git(cwd, ["rev-parse", "--show-toplevel"]);
+	// One spelling for both lists: Git names the top by its real path, past a link or a Windows short name (RUNNER~1).
+	const root = canonical(cwd);
+	const top = canonical(git(cwd, ["rev-parse", "--show-toplevel"]));
 	const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: top, encoding: "utf8", maxBuffer: 1 << 30 });
-	const files = [...listed.split("\0").filter(Boolean).map((file) => join(top, file)), ...(gate?.cache?.inputs?.files ?? []).map((file) => join(cwd, file))];
+	const files = [...listed.split("\0").filter(Boolean).map((file) => join(top, file)), ...(gate?.cache?.inputs?.files ?? []).map((file) => join(root, file))];
 	const found = new Map();
 	for (const file of files) {
 		try {
@@ -189,8 +191,12 @@ export function stamps(cwd, gate) {
 export function touched(cwd, gate, before, after = stamps(cwd, gate)) {
 	const excused = (file) => !file.startsWith("../") && (gate?.rewrites ?? []).some((pattern) => posix.matchesGlob(file, pattern));
 	const changed = [...new Set([...before.keys(), ...after.keys()])].filter((file) => (before.get(file) ?? null) !== (after.get(file) ?? null));
-	return [...new Set(changed.map((file) => relative(cwd, file).split("\\").join("/")))].filter((file) => !excused(file)).sort();
+	const root = canonical(cwd);
+	return [...new Set(changed.map((file) => relative(root, file).split("\\").join("/")))].filter((file) => !excused(file)).sort();
 }
+
+/** A folder's path as the file system spells it: no links, and on Windows, long names. */
+const canonical = (folder) => realpathSync.native(folder);
 
 /** `{ inputs }`, or `{ error }` naming the cache input that can't be fingerprinted, so callers report it, not crash. */
 export function readCacheInputs(cwd, gate) {

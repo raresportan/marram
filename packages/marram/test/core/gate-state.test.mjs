@@ -1,11 +1,11 @@
 // The working tree's hash, which the gate's verdicts are keyed by. Run: npm test -w @raresportan/marram
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { copyIndex, treeOf } from "../../src/core/gate-state.mjs";
+import { copyIndex, stamps, touched, treeOf } from "../../src/core/gate-state.mjs";
 
 test("a same-size edit in the second its file was staged changes the tree, at any fraction of that second", () => {
 	// 2026-01-01T00:00:00Z, and the same second's last hundred microseconds, which rounds up to the next millisecond.
@@ -50,5 +50,27 @@ test("an index replaced while it's copied doesn't lend the copy its newer time",
 		assert.equal(statSync(copy).mtimeMs, 1767225600_000, "the copy has the time of the index it copied");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("files written during a run are named from the project, and gate.rewrites excuses them, when it's opened through a link", () => {
+	const scratch = mkdtempSync(join(tmpdir(), "marram-linked-"));
+	try {
+		const real = join(scratch, "real");
+		mkdirSync(real);
+		execFileSync("git", ["init", "-q"], { cwd: real });
+		writeFileSync(join(real, "gen.txt"), "1");
+		writeFileSync(join(real, "in.txt"), "1");
+		// A junction on Windows: a link to a folder that needs no rights to make. macOS's /var and /tmp are links too.
+		const linked = join(scratch, "linked");
+		symlinkSync(real, linked, "junction");
+		const gate = { rewrites: ["gen.txt"], cache: { inputs: { files: ["in.txt"] } } };
+		const before = stamps(linked, gate);
+		assert.equal(before.size, 2, `a file both in the tree and a cache input was noted twice: ${[...before.keys()].join(", ")}`);
+		writeFileSync(join(real, "gen.txt"), "2");
+		writeFileSync(join(real, "in.txt"), "2");
+		assert.deepEqual(touched(linked, gate, before), ["in.txt"]);
+	} finally {
+		rmSync(scratch, { recursive: true, force: true });
 	}
 });
