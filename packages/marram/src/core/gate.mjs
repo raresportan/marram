@@ -83,7 +83,7 @@ const reasonText = {
 };
 
 async function explain(root, gate, tier, fresh, { json, say }) {
-	const inGit = tier !== "fast" || spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" }).stdout?.trim() === "true";
+	const inGit = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" }).stdout?.trim() === "true";
 	const tree = inGit ? treeOf(root, { readOnly: true }) : undefined;
 	const inputs = tree === undefined ? undefined : cacheInputs(root, gate);
 	const verdicts = new Map();

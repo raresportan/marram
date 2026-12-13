@@ -12,6 +12,7 @@ Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and befo
 - Cross-tier reuse requires matching leading groups. This change invalidates earlier full passes and their default coverage.
 - Completion and pre-push hooks reject a failed gate even if it restores an input with an older cached pass.
 - A gate's own successful result satisfies the invoking hook even if that pass expires before handoff.
+- Default and full gate previews work outside Git and show that the completion and push hooks need a working tree.
 
 ## 0.6.2 — 2026-11-29
 

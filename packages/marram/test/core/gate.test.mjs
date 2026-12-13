@@ -302,6 +302,39 @@ test("a failure in a concurrent group fails the gate at the first stage of it th
 	}
 });
 
+test("default and full gate previews show their plans outside Git without running or writing anything", () => {
+	const root = mkdtempSync(join(tmpdir(), "marram-preview-"));
+	try {
+		writeFileSync(join(root, "marram.config.mjs"), `
+			const stage = (name) => ({ name, run: ["node", "-e", 'require("node:fs").writeFileSync("ran", "")'] });
+			const check = stage("check");
+			export default { gate: { prePush: "full", tiers: { default: [check], full: [check, stage("build")] } } };
+		`);
+		const preview = (args) => spawnSync(process.execPath, [BIN, "gate", ...args, "--explain"], {
+			cwd: root, encoding: "utf8",
+		});
+		for (const [tier, args, names] of [["default", [], ["check"]], ["full", ["full"], ["check", "build"]]]) {
+			const text = preview(args);
+			assert.equal(text.status, 0, text.stderr);
+			assert.match(text.stdout, new RegExp(`Gate \\(${tier}\\) preview`));
+			assert.deepEqual([...text.stdout.matchAll(/Group \d+: run (\S+)/g)].map(([, name]) => name), names);
+			assert.match(text.stdout, /Finish requires default: blocked \(a Git working tree is required\)/);
+			assert.match(text.stdout, /Push requires full: blocked \(a Git working tree is required\)/);
+
+			const machine = preview([...args, "--json"]);
+			assert.equal(machine.status, 0, machine.stderr);
+			const result = JSON.parse(machine.stdout);
+			assert.equal(result.tier, tier);
+			assert.deepEqual(result.stages.map(({ name, action }) => [name, action]), names.map((name) => [name, "run"]));
+			assert.deepEqual(result.finish, { tier: "default", action: "blocked", reason: "tree-unavailable" });
+			assert.deepEqual(result.push, { tier: "full", action: "blocked", reason: "tree-unavailable" });
+		}
+		assert.deepEqual(readdirSync(root), ["marram.config.mjs"]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("with --json, the gate's report is JSON on stdout, passed or failed, and its lines go to stderr", () => {
 	const root = mkdtempSync(join(tmpdir(), "marram-gate-"));
 	const run = (tiers) => {
