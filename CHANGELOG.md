@@ -18,6 +18,7 @@ Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and befo
 - Any unexpected error, including a `marram.config.mjs` that throws as it loads, makes `marram` print one line and exit with the code that blocks: 2 for `hook claude-stop`, which Claude Code let through on 1, and 1 otherwise. `MARRAM_DEBUG=1` prints the stack.
 - Outside a Git working tree, the default and full gates run their checks and say that no verdict is recorded, instead of crashing once the checks finish. Hooks there stop with an explanation, and `pre-push` says when it can't read a pushed commit.
 - Every code block in the docs is run, checked or listed with why it isn't. The quickstart and the generic agent guide run end to end in the test suite.
+- `models/Handoff.tla` checks every interleaving of a hook, the gate it starts, edits, other gates and cache expiry. `docs/gate.md` now says a gate can't see an edit undone during its run.
 
 ## 0.6.2 — 2026-11-29
 
