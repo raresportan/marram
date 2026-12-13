@@ -2,6 +2,11 @@
 
 `npm run gate` runs the packages' tests and Tally's own gate. A change to a rule comes with a test that fails without it.
 
+Each code block in the docs is listed in `BLOCKS` in `packages/marram/test/core/docs.test.mjs`, with how it's verified:
+run (the quickstart and the generic agent guide, in order, against a packed copy of the package), loaded as a config,
+compared with this repository's own hooks, or checked by commit-lint. A block that can't be run says why. A new block,
+or a changed first line, fails the test until it's placed there.
+
 The package's TypeScript modules are compiled in place, to `.js` and `.d.ts` beside each `.ts`, by
 `npm run build -w @raresportan/marram`. A build compiles into a scratch folder of its own, then renames each file into
 place, so builds that overlap don't delete each other's output and anything reading the package always finds every
