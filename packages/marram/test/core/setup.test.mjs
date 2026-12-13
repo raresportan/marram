@@ -116,6 +116,41 @@ test("the Node preset runs only available npm checks and preserves existing setu
 	}
 });
 
+test("build-only presets warn that the default gate needs a check and still configure the full gate", () => {
+	for (const preset of ["node", "react", "electron"]) {
+		const repo = repository();
+		try {
+			writeFileSync(join(repo.root, "package.json"), JSON.stringify({ scripts: { build: 'node -e ""' } }));
+			const result = repo.marram(repo.root, "init", "--preset", preset);
+			assert.equal(result.status, 0, result.stderr);
+			assert.match(result.stdout, /Add a check to gate\.tiers\.default/, preset);
+			const full = repo.marram(repo.root, "gate", "full", "--json");
+			assert.equal(full.status, 0, full.stderr);
+			assert.deepEqual(JSON.parse(full.stdout).stages.map(({ name }) => name), ["build"]);
+		} finally {
+			repo.remove();
+		}
+	}
+});
+
+test("automatic and Node discovery both skip blank scripts and npm's starter test placeholder", () => {
+	for (const flags of [[], ["--preset", "node"]]) {
+		const repo = repository();
+		try {
+			const scripts = { typecheck: " ", lint: 'node -e ""', test: 'echo "Error: no test specified" && exit 1' };
+			writeFileSync(join(repo.root, "package.json"), JSON.stringify({ scripts }));
+			const result = repo.marram(repo.root, "init", ...flags);
+			assert.equal(result.status, 0, result.stderr);
+			assert.doesNotMatch(result.stdout, /Add a check to gate\.tiers\.default/);
+			const gate = repo.marram(repo.root, "gate", "--json");
+			assert.equal(gate.status, 0, gate.stderr);
+			assert.deepEqual(JSON.parse(gate.stdout).stages.map(({ name }) => name), ["lint"]);
+		} finally {
+			repo.remove();
+		}
+	}
+});
+
 test("the React preset runs discovered checks and suggests missing effect lint setup", () => {
 	for (const effects of [true, false]) {
 		const repo = repository();

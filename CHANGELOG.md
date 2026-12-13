@@ -13,6 +13,7 @@ Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and befo
 - Completion and pre-push hooks reject a failed gate even if it restores an input with an older cached pass.
 - A gate's own successful result satisfies the invoking hook even if that pass expires before handoff.
 - Default and full gate previews work outside Git and show that the completion and push hooks need a working tree.
+- `marram init` warns when it leaves the default tier empty. Automatic discovery now skips blank scripts and npm's starter test placeholder.
 
 ## 0.6.2 — 2026-11-29
 

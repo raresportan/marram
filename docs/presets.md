@@ -11,8 +11,9 @@ entries and hooks.
 | `npx marram init --preset react` | Node checks plus `lint:effects` in fast and `test:components` in default when those scripts exist. |
 | `npx marram init --preset electron` | Available `typecheck`, `lint` and `rules` in fast, then `test` and static feature map verification in default, then build and journeys in full. |
 
-The Node preset ignores empty scripts and npm's starter test placeholder. Add project checks to any empty
-enforcement tier, then run `npx marram doctor` and `npx marram gate`. The [quickstart](quickstart.md#configure-a-command-by-hand)
+Script discovery ignores empty scripts and npm's starter test placeholder. Init tells you when it leaves
+`gate.tiers.default` empty. Add project checks to any empty enforcement tier, then run `npx marram doctor`
+and `npx marram gate`. The [quickstart](quickstart.md#configure-a-command-by-hand)
 shows how to fill a generic tier.
 
 ## Adopt the React effect finder
