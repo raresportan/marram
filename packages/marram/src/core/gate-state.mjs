@@ -2,9 +2,9 @@
 // Kept in the repository's git folder (shared by its worktrees): marram-gate.json.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { closeSync, existsSync, fstatSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, join, posix, relative, resolve } from "node:path";
 import { selectVerdict, stageText } from "./gate-plan.mjs";
 import { withLock, writeWhole } from "./owned.mjs";
 
@@ -162,6 +162,36 @@ export function cacheInputs(cwd, gate) {
 	return selected;
 }
 
+/**
+ * Each file a verdict depends on, as how it was last written: the files the tree holds (tracked, and untracked but not
+ * ignored) and the selected cache inputs. A gate compares the tree at its start and end, so an edit undone while it ran
+ * (a check that writes a file and puts it back, or a person who tries a change and reverts it) leaves the same tree, but
+ * not the same stamps: the file was written. A file made and removed within the run leaves no stamp at either end.
+ */
+export function stamps(cwd, gate) {
+	const top = git(cwd, ["rev-parse", "--show-toplevel"]);
+	const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: top, encoding: "utf8", maxBuffer: 1 << 30 });
+	const files = [...listed.split("\0").filter(Boolean).map((file) => join(top, file)), ...(gate?.cache?.inputs?.files ?? []).map((file) => join(cwd, file))];
+	const found = new Map();
+	for (const file of files) {
+		try {
+			const { mtimeNs, ctimeNs, size, ino } = lstatSync(file, { bigint: true });
+			found.set(file, `${mtimeNs}:${ctimeNs}:${size}:${ino}`);
+		} catch (error) {
+			if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+			found.set(file, null);
+		}
+	}
+	return found;
+}
+
+/** The files written since `before` (stamps), project-relative with /, less those `gate.rewrites` says a check rewrites. */
+export function touched(cwd, gate, before, after = stamps(cwd, gate)) {
+	const excused = (file) => !file.startsWith("../") && (gate?.rewrites ?? []).some((pattern) => posix.matchesGlob(file, pattern));
+	const changed = [...new Set([...before.keys(), ...after.keys()])].filter((file) => (before.get(file) ?? null) !== (after.get(file) ?? null));
+	return [...new Set(changed.map((file) => relative(cwd, file).split("\\").join("/")))].filter((file) => !excused(file)).sort();
+}
+
 /** `{ inputs }`, or `{ error }` naming the cache input that can't be fingerprinted, so callers report it, not crash. */
 export function readCacheInputs(cwd, gate) {
 	try {
@@ -182,10 +212,13 @@ export function stageKeys(cwd, gate, { create = false, inputs = cacheInputs(cwd,
 	const secret = secretOf(cwd, create);
 	if (secret === undefined) return () => undefined;
 	const inherited = [...(gate?.env ?? [])].sort().map((name) => [name, process.env[name] ?? null]);
+	const rewrites = [...new Set(gate?.rewrites ?? [])].sort();
 	return (stages, purpose) => {
 		if (!Array.isArray(stages)) return undefined;
 		const over = [stages.map(stageText), inherited];
 		if (inputs.length > 0) over.push(inputs);
+		// What a pass forgave: one recorded while a check could rewrite a path doesn't count once it can't.
+		if (rewrites.length > 0) over.push(["rewrites", rewrites]);
 		return createHmac("sha256", secret).update(JSON.stringify(purpose === undefined ? over : [purpose, ...over])).digest("hex");
 	};
 }

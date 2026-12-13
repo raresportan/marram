@@ -10,6 +10,7 @@
 //       tiers: { fast: [stage, …], default: [stage, …], full: [stage, …] },  // stage: { name, run: [command, …args], env?, concurrent? }
 //       // concurrent: true runs a stage alongside the stages next to it that are marked too, rather than after them
 //       prePush: "full",   // the gate a push must pass (marram hook pre-push): "default" unless set
+//       rewrites: ["src/generated/**"],   // files a check rewrites as it runs: a change to them doesn't void the verdict
 //     },
 //     probes: { … },   // see probe.mjs
 //     replay: { setup: [command, …args], timeoutMs: 300000 },   // see replay.mjs
@@ -59,6 +60,7 @@ export const FIELDS = {
 		sleepGapMs: true,
 		env: true,
 		cache: true,
+		rewrites: true,
 		tiers: true,
 		prePush: true,
 	},
@@ -179,6 +181,9 @@ function gateProblems(gate) {
 	if (!isObject(gate)) return ["gate must be an object: { logs, tiers, … }"];
 	const found = unknownKeys(gate, "gate", fields("gate"));
 	if (gate.cache !== undefined) found.push(...cacheProblems(gate.cache));
+	if (gate.rewrites !== undefined && !(Array.isArray(gate.rewrites) && gate.rewrites.every(isProjectFile))) {
+		found.push('gate.rewrites must be a list of project-relative paths or globs using /, as in ["src/generated/**"], without . or .. segments');
+	}
 	if (gate.env !== undefined && !(Array.isArray(gate.env) && gate.env.every(isText))) found.push('gate.env must be a list of environment variable names, as in ["CI", "NODE_ENV"]');
 	if (gate.logs !== undefined && !isText(gate.logs)) found.push("gate.logs must be a folder in the project");
 	if (gate.keep !== undefined && !(isPositive(gate.keep) && (Number.isInteger(gate.keep) || gate.keep === Infinity))) found.push("gate.keep must be how many runs to keep logs for: a whole number above 0, or Infinity");

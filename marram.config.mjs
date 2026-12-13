@@ -39,6 +39,11 @@ export default {
 				test: { file: "packages/marram/test/core/gate-plan.test.mjs", name: "generated tiers: a full gate skips only whole leading groups that a passing default gate ran the same way", assertion: "a full gate skipped a group the default gate didn't run at that place" },
 			},
 			{
+				name: "an edit undone while the gate runs cannot pass it",
+				patch: "probes/unseen-undone-edit.patch",
+				test: { file: "packages/marram/test/core/hook.test.mjs", name: "a pass on files written while the gate ran isn't recorded, though they're back as they were", assertion: "finish accepted a pass on a file written while the gate ran" },
+			},
+			{
 				name: "a failed hook gate cannot borrow a stale pass",
 				patch: "probes/stale-hook-pass.patch",
 				test: { file: "packages/marram/test/core/hook.test.mjs", name: "a gate that restores an ignored input cannot borrow an older pass for either hook", assertion: "finish accepted a failed stage after an input changed" },

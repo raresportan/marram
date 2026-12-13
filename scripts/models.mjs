@@ -6,8 +6,8 @@
 //   between any two steps or die at any. Without the check after publishing, two processes both go in.
 //   models/Handoff.tla: a hook's verdict (judge in hook.mjs) and the gate it starts, with files edited, other gates'
 //   passes cached and entries expiring at any step. A hook accepts only work whose checks pass, and accepts its own
-//   gate's pass. Asking the cache after the run instead (R01, R03) breaks each. An edit undone during a run breaks the
-//   first too: the gate compares only a run's start and end, and that check states what it assumes.
+//   gate's pass. Asking the cache after the run instead (R01, R03) breaks each, and so does a gate that compares only a
+//   run's start and end, for which an edit undone during the run goes unseen.
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";

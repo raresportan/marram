@@ -52,7 +52,7 @@ async function judge(root, config, tree, show, tier = "default") {
 	// Only the child we invoked can confirm the result of its run. A stale pass in
 	// the shared cache cannot satisfy it, and immediate expiry cannot reject it.
 	if (code !== 0) return result?.passed === false ? result : { passed: false };
-	if (!result?.passed || result.tree !== tree || result.tier !== tier) return { passed: false };
+	if (!result?.passed || result.tree !== tree || result.tier !== tier) return { passed: false, ...(result?.error === undefined ? {} : { error: result.error }) };
 	const current = readCacheInputs(root, config.gate);
 	if (current.error !== undefined) return { passed: false, error: current.error };
 	if (treeOf(root) !== tree || JSON.stringify(current.inputs) !== JSON.stringify(inputs)) {

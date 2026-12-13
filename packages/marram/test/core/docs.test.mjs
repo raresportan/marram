@@ -62,6 +62,7 @@ const BLOCKS = {
 	"docs/tally.md › const npm = (name, ...args) => ({ name, run: [\"npm\", ...args] });": "config",
 	"docs/gate.md › cache: { inputs: { runtime: true, files: [\".toolchain-stamp\"] } },": "config:gate",
 	"docs/gate.md › review: { classes: \"docs/mistake-classes.md\" },": "config:root",
+	"docs/gate.md › rewrites: [\"src/generated/**\", \"test/fixtures/**\"],": "config:gate",
 	"docs/verification.md › probes: {": "config:root",
 	"docs/gate.md › # .githooks/pre-push": { hook: ".githooks/pre-push" },
 	"docs/gate.md › exec node \"$(git rev-parse --show-toplevel)/node_modules/@raresportan/marram/bin/marram.mjs\" commit-lint \"$1\"": { hook: ".githooks/commit-msg" },

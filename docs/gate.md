@@ -94,10 +94,23 @@ A full pass can answer for the default gate in a hook if the full tier begins wi
 For example, if default runs `[test]` and full runs `[test, build]`, the full pass covers default. If full runs
 `[build, test]`, finish needs a default verdict from the default plan.
 
-A verdict records the result of checks on the Git tree and their configured cache inputs. A gate compares the files at
-a run's start and end, so an edit undone while it runs (changed, then put back) goes unseen: don't edit during a gate
-run whose verdict should count. Outside a Git working tree the gates still run their checks but record no verdict, and
-the hooks stop and say they need one. Gate logs contain the output from the original run. Reuse skips running a command again, so it leaves its side effects and generated files
+A verdict records the result of checks on the Git tree and their configured cache inputs. A gate records a pass only
+if no file in the tree, and no selected cache input, was written while its checks ran, even if it ended as it began:
+a check may have read the file as it was in between. The gate still reports the checks' result, names the files and
+records nothing, and the hooks say why they didn't accept it. A file made and removed within one run isn't seen.
+Outside a Git working tree the gates still run their checks but record no verdict, and the hooks stop and say they
+need one.
+
+A check that rewrites tracked files the same way on every run, such as code generation followed by
+`git diff --exit-code`, or tests that edit a fixture and restore it, lists them in `gate.rewrites`, paths or globs from
+the project's root:
+
+```js
+rewrites: ["src/generated/**", "test/fixtures/**"],
+```
+
+A write to a listed file doesn't stop a pass from being recorded, so an edit undone there goes unseen. Changing the list
+voids passes recorded under the old one. Gate logs contain the output from the original run. Reuse skips running a command again, so it leaves its side effects and generated files
 as they currently are. Use `marram gate full --fresh` when a skipped build would leave stale or missing output, or
 when later stages need a side effect to happen on every run. Put required setup and verification in one stage when
 they must run together.

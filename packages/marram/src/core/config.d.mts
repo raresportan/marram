@@ -25,6 +25,7 @@ export interface GateConfig {
 	env?: readonly string[];
 	cache?: CacheOptions;
 	prePush?: EnforcementTier;
+	rewrites?: readonly string[];
 }
 
 interface ReplayConfig {

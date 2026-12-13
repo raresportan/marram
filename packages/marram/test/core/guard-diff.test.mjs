@@ -610,7 +610,7 @@ test("guard-diff reports a test now run alone, and not a test helper moved or re
 // Two values for each field Marram reads (config.mjs's FIELDS and STAGE_FIELDS), so each can be changed on its own. A
 // field added to those tables without values here fails the test below: say what guard-diff does with it first.
 const SAMPLES = {
-	gate: { logs: ["logs", "other-logs"], keep: [20, 5], progress: [/^ok/, /^fine/], sleepGapMs: [30_000, 1], env: [["CI"], ["CI", "NODE_ENV"]], cache: [{ inputs: { runtime: true } }, { inputs: { files: [".toolchain"] } }], prePush: ["default", "full"] },
+	gate: { logs: ["logs", "other-logs"], keep: [20, 5], progress: [/^ok/, /^fine/], sleepGapMs: [30_000, 1], env: [["CI"], ["CI", "NODE_ENV"]], cache: [{ inputs: { runtime: true } }, { inputs: { files: [".toolchain"] } }], prePush: ["default", "full"], rewrites: [["src/generated/**"], ["src/generated/**", "fixtures/**"]] },
 	probes: { setup: [["npm", "ci"], ["npm", "install"]], link: [["node_modules"], []], timeoutMs: [300_000, 1000] },
 	fault: { name: ["rollback", "no rollback"], patch: ["probes/a.patch", "probes/b.patch"], run: [["npm", "test"], ["npm", "run", "verify"]], expect: [/balance/, "balance"], cwd: ["app", "."] },
 	test: { file: ["test/a.test.mjs", "test/b.test.mjs"], name: ["keeps it", "keeps that"], assertion: ["kept", "still kept"] },

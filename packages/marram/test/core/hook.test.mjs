@@ -545,7 +545,8 @@ test("a gate that restores an ignored input cannot borrow an older pass for eith
 				}
 			`] };
 			writeFileSync(join(repo.root, "marram.config.mjs"), `export default ${JSON.stringify({
-				gate: { logs: "logs", cache: { inputs: { files: [".toolchain"] } }, tiers: { default: [stage] } },
+				// The stage writes .toolchain on every run, so it says so: what's checked here is the input's content.
+				gate: { logs: "logs", rewrites: [".toolchain"], cache: { inputs: { files: [".toolchain"] } }, tiers: { default: [stage] } },
 			})};\n`);
 			const earlyExit = join(repo.root, "signal.mjs");
 			writeFileSync(earlyExit, `import { writeFileSync } from "node:fs";
@@ -970,5 +971,49 @@ test("a hook that errors blocks what it guards, with one line saying why", () =>
 		} finally {
 			repo.remove();
 		}
+	}
+});
+
+test("a pass on files written while the gate ran isn't recorded, though they're back as they were", () => {
+	const repo = project();
+	try {
+		const write = (name, file, text) => ({ name, run: ["node", "-e", `require("fs").writeFileSync(${JSON.stringify(file)}, ${JSON.stringify(text)})`] });
+		const check = { name: "check", run: ["node", "-e", 'if (require("fs").readFileSync("code.txt", "utf8") !== "good") { console.error("not ok: code.txt is bad"); process.exit(1); }'] };
+		// One check puts good code in, the next passes on it, and the last puts the bad code back: the tree ends as it began.
+		writeFileSync(join(repo.root, "marram.config.mjs"), `export default ${JSON.stringify({ gate: { logs: "logs", tiers: { default: [write("in", "code.txt", "good"), check, write("out", "code.txt", "bad")] } } })};\n`);
+		const sha = repo.commit("bad");
+		const gate = repo.gate();
+		assert.equal(gate.status, 0, gate.stderr);
+		// What the hooks decide comes first: it's what a probe of this test checks.
+		const finish = repo.finish();
+		assert.equal(finish.status, 1, "finish accepted a pass on a file written while the gate ran");
+		assert.equal(repo.push(sha).status, 1, "pre-push accepted a pass on a file written while the gate ran");
+		assert.match(gate.stdout, /code\.txt was written while they ran, so the pass isn't recorded/);
+		assert.match(finish.stdout, /code\.txt was written while they ran[\s\S]*gate\.rewrites/);
+	} finally {
+		repo.remove();
+	}
+});
+
+test("a check that rewrites a file the same way blocks until gate.rewrites lists it, and the list keys the verdict", () => {
+	const repo = project();
+	try {
+		mkdirSync(join(repo.root, "gen"));
+		writeFileSync(join(repo.root, "gen", "out.txt"), "generated");
+		const generate = { name: "generate", run: ["node", "-e", 'require("fs").writeFileSync("gen/out.txt", "generated"); require("fs").appendFileSync("runs", "g")'] };
+		const configure = (rewrites) => writeFileSync(join(repo.root, "marram.config.mjs"), `export default ${JSON.stringify({ gate: { logs: "logs", ...(rewrites ? { rewrites } : {}), tiers: { default: [generate] } } })};\n`);
+		configure();
+		repo.commit("one");
+		assert.equal(repo.finish().status, 1, "an identical rewrite of a tracked file left the verdict standing");
+		assert.equal(repo.runs(), "g");
+		configure(["gen/**"]);
+		assert.equal(repo.finish().status, 0, "a listed rewrite still voided the verdict");
+		assert.equal(repo.finish().status, 0);
+		assert.equal(repo.runs(), "gg", "the listed rewrite's pass was recorded and reused");
+		configure(["gen/**", "fixtures/**"]);
+		assert.equal(repo.finish().status, 0);
+		assert.equal(repo.runs(), "ggg", "a pass made under another list of rewrites still counted");
+	} finally {
+		repo.remove();
 	}
 });

@@ -14,7 +14,7 @@ import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { COVERS_DEFAULT, FULL_VERDICT, inWorkTree, projectTreeKey, readCacheInputs, stageKeys, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
+import { COVERS_DEFAULT, FULL_VERDICT, inWorkTree, projectTreeKey, readCacheInputs, stageKeys, stamps, touched, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
 import { spawnable } from "./command.mjs";
 import { enforcementProblem } from "./config.mjs";
 import { planGate } from "./gate-plan.mjs";
@@ -67,6 +67,13 @@ function planFor(root, gate, tier, tree, inputs, fresh, lookup = (selected) => v
 async function tellHook(verdict) {
 	if (!process.connected) return;
 	await new Promise((done) => process.send({ type: "marram-gate", verdict }, () => done()));
+}
+
+/** Why a pass on files written during the run isn't recorded, and the two ways out. */
+function unrecorded(files) {
+	const one = files.length === 1;
+	const list = files.slice(0, 5).join(", ") + (files.length > 5 ? ` and ${files.length - 5} more` : "");
+	return `The checks passed, but ${list} ${one ? "was" : "were"} written while they ran, so the pass isn't recorded: a check may have read something other than what's there now. Run the gate again without editing. If a check rewrites ${one ? "it" : "them"} itself, add ${one ? "it" : "them"} to gate.rewrites in marram.config.mjs.`;
 }
 
 async function rejectBeforeRun(tier, json, error) {
@@ -197,6 +204,8 @@ export async function gate(root, config, given) {
 	// A fast pass doesn't make a change done, so only the default and full gates record a verdict, and only in a Git
 	// working tree: outside one the checks still run, but there's no tree for a hook to find the verdict by.
 	const recorded = tier !== "fast" && inWorkTree(root);
+	// The files' stamps before the tree: an edit between the two still shows as a write.
+	const before = recorded ? stamps(root, config.gate) : undefined;
 	const tree = recorded ? treeOf(root) : undefined;
 	const project = tree === undefined ? undefined : projectTreeKey(root, tree);
 	const { priorDefault, plan } = planFor(root, config.gate, tier, tree, inputs, fresh);
@@ -205,6 +214,8 @@ export async function gate(root, config, given) {
 	// same stages (see verdictOf).
 	const verdict = (currentInputs, passed, extra) => {
 		if (project === undefined || JSON.stringify(currentInputs) !== JSON.stringify(inputs)) return;
+		// A file written while the checks ran may have been read as something it isn't now, even if it's back as it was.
+		if (touched(root, config.gate, before).length > 0) return;
 		const key = stageKeys(root, config.gate, { create: true, inputs });
 		const stages = key(tiers[tier], tier === "full" ? FULL_VERDICT : undefined);
 		const covers = tier === "full" && passed && plan.coversDefault ? { coversDefault: key(tiers.default, COVERS_DEFAULT) } : {};
@@ -273,7 +284,12 @@ export async function gate(root, config, given) {
 	report.completedAt = new Date().toISOString();
 	await saveReport();
 	// A file changed while the gate ran: what passed isn't what's there now, so the pass isn't recorded.
-	if (!interrupted && tree !== undefined && treeOf(root) === tree) {
+	const written = !interrupted && tree !== undefined && treeOf(root) === tree ? touched(root, config.gate, before) : [];
+	if (written.length > 0) {
+		const error = unrecorded(written);
+		say(`\n${error}`);
+		await tellHook({ passed: false, error });
+	} else if (!interrupted && tree !== undefined && treeOf(root) === tree) {
 		const verifiedAt = plan.reusedGroups > 0 ? priorDefault.verifiedAt ?? priorDefault.at : Date.now();
 		const stages = verdict(current.inputs, true, { verifiedAt });
 		if (stages !== undefined) await tellHook({ passed: true, tree, tier, stages });

@@ -4,6 +4,8 @@
 - Open the stage log under `.verify/` for the full check output. A failed gate prints the path.
 - Use `npx marram gate full --explain` to review stage reuse and the current push requirement.
 - Use `npx marram gate full --fresh` when you need to rebuild generated outputs.
+- If the checks pass but the gate says files were written while they ran, run it again without editing. If a check
+  rewrites those files itself, list them in `gate.rewrites` ([Gate configuration](gate.md)).
 - An unexpected error prints one line and blocks what the hook guards. Set `MARRAM_DEBUG=1` to see its stack.
 
 ## Limitations
