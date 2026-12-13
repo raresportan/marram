@@ -142,8 +142,10 @@ from the project's root, and records its verdict for the stages it ran.
 exec node "$(git rev-parse --show-toplevel)/node_modules/@raresportan/marram/bin/marram.mjs" commit-lint "$1"
 ```
 
-Point git at them with `git config core.hooksPath .githooks`. For Claude Code, run `marram hook claude-turn` on
-`UserPromptSubmit` and `marram hook claude-stop` on `Stop`. See [Codex setup](agents/codex.md) or use [the generic completion command](agents/generic.md) with other clients.
+Point git at them with `git config core.hooksPath .githooks`.
+See [Claude Code setup](agents/claude-code.md) for the `UserPromptSubmit` and `Stop` hooks,
+[Codex setup](agents/codex.md) for project instructions, or [the generic completion command](agents/generic.md)
+for other clients.
 
 ## JSON for CI
 

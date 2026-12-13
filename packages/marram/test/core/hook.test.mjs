@@ -2,7 +2,7 @@
 // Run: npm test -w @raresportan/marram
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -40,6 +40,52 @@ function project({ prePush, tiers = { fast: [], default: [stage("d")], full: [st
 		remove: () => rmSync(root, { recursive: true, force: true }),
 	};
 }
+
+test("the documented Claude hooks skip unchanged turns, retry failures, and allow a corrected tree", () => {
+	const source = new URL("../../../../docs/agents/claude-code.md", import.meta.url);
+	const { hooks } = JSON.parse(readFileSync(source, "utf8").match(/```json\n([\s\S]*?)\n```/)[1]);
+	const repo = project({ tiers: { default: [{
+		name: "message",
+		run: ["node", "-e", `if (require("node:fs").readFileSync("code.txt", "utf8") === "broken") {
+			console.error("not ok: fix the message"); process.exitCode = 1;
+		}`],
+	}] } });
+	try {
+		const modules = join(repo.root, "node_modules", "@raresportan");
+		mkdirSync(modules, { recursive: true });
+		symlinkSync(fileURLToPath(new URL("../..", import.meta.url)), join(modules, "marram"), "junction");
+		writeFileSync(join(repo.root, ".gitignore"), "logs/\nnode_modules/\n");
+		repo.commit("initial");
+		const call = (event, details = {}) => {
+			const [{ type, command, args }] = hooks[event][0].hooks;
+			assert.equal(type, "command");
+			return spawnSync(command, args.map((arg) => arg.replace("${CLAUDE_PROJECT_DIR}", repo.root)), {
+				cwd: repo.root, encoding: "utf8",
+				input: JSON.stringify({ session_id: "fixture", cwd: repo.root, hook_event_name: event, ...details }),
+			});
+		};
+		assert.equal(call("UserPromptSubmit").status, 0);
+		assert.equal(call("Stop", { stop_hook_active: false }).status, 0);
+		assert.equal(existsSync(join(repo.root, "logs")), false);
+		writeFileSync(join(repo.root, "code.txt"), "broken");
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const red = call("Stop", { stop_hook_active: attempt > 0 });
+			assert.equal(red.status, 2, red.stderr);
+			assert.match(red.stderr, /not ok: fix the message/);
+		}
+		const exhausted = call("Stop", { stop_hook_active: true });
+		assert.equal(exhausted.status, 0);
+		assert.match(JSON.parse(exhausted.stdout).systemMessage, /still red after 3 tries at message/);
+		assert.equal(readdirSync(join(repo.root, "logs")).length, 1, "the failed tree was checked once");
+		writeFileSync(join(repo.root, "code.txt"), "fixed");
+		const green = call("Stop", { stop_hook_active: true });
+		assert.equal(green.status, 0, green.stderr);
+		assert.equal(green.stdout, "");
+		assert.equal(readdirSync(join(repo.root, "logs")).length, 2, "the corrected tree was checked");
+	} finally {
+		repo.remove();
+	}
+});
 
 test("a push the project asks the full gate of runs it, once", () => {
 	const repo = project({ prePush: "full" });
