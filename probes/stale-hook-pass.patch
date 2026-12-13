@@ -1,14 +1,16 @@
 --- a/packages/marram/src/core/hook.mjs
 +++ b/packages/marram/src/core/hook.mjs
-@@ -44,10 +44,3 @@
+@@ -50,12 +50,3 @@
  	});
--	// A stage can restore a previous cache input and leave that input's old pass
--	// reachable. Check the original inputs and child status before accepting any pass.
+-	// Only the child we invoked can confirm the result of its run. A stale pass in
+-	// the shared cache cannot satisfy it, and immediate expiry cannot reject it.
+-	if (code !== 0) return result?.passed === false ? result : { passed: false };
+-	if (!result?.passed || result.tree !== tree || result.tier !== tier) return { passed: false };
 -	if (treeOf(root) !== tree || JSON.stringify(cacheInputs(root, config.gate)) !== JSON.stringify(inputs)) {
 -		return { passed: false };
 -	}
--	const verdict = verdictOf(root, tree, tier, config.gate, { inputs });
--	if (code !== 0 && verdict?.passed !== false) return { passed: false };
--	return verdict ?? { passed: false };
+-	const key = stageKeys(root, config.gate, { inputs });
+-	const stages = key(config.gate?.tiers?.[tier], tier === "full" ? FULL_VERDICT : undefined);
+-	return { passed: stages !== undefined && stages === result.stages };
 +	return verdictOf(root, tree, tier, config.gate) ?? { passed: false };
  }

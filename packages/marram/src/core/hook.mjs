@@ -10,7 +10,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cacheInputs, git, treeOf, updateState, verdictOf, readState } from "./gate-state.mjs";
+import { cacheInputs, FULL_VERDICT, git, stageKeys, treeOf, updateState, verdictOf, readState } from "./gate-state.mjs";
 import { enforcementProblem } from "./config.mjs";
 import { planGate } from "./gate-plan.mjs";
 import { failureExcerpt } from "./failure-excerpt.mjs";
@@ -26,8 +26,8 @@ function hookPlan(root, config, tree, tier, inputs) {
 }
 
 /**
- * `tier`'s verdict on `tree` for the stages `config` gives it now, running that gate when there is none. `show` sends its
- * progress to the terminal. The gate runs with this process's environment, so it builds the same stages.
+ * Reuse a current verdict or wait for our own gate's result. Check that the child's pass still describes the requested
+ * tree and inputs. `show` sends gate progress to the terminal.
  */
 async function judge(root, config, tree, show, tier = "default") {
 	const error = enforcementProblem(config.gate, tier);
@@ -35,21 +35,29 @@ async function judge(root, config, tree, show, tier = "default") {
 	const inputs = cacheInputs(root, config.gate);
 	const plan = hookPlan(root, config, tree, tier, inputs);
 	if (plan.action === "reuse") return { ...plan.verdict, reused: true };
-	const gate = spawn(process.execPath, [MARRAM, "gate", ...(tier === "default" ? [] : [tier])], { cwd: root, stdio: ["ignore", show ? "inherit" : "ignore", "inherit"] });
+	const gate = spawn(process.execPath, [MARRAM, "gate", ...(tier === "default" ? [] : [tier])], {
+		cwd: root, stdio: ["ignore", show ? "inherit" : "ignore", "inherit", "ipc"],
+	});
+	let result;
+	gate.on("message", (message) => {
+		if (message?.type === "marram-gate") result = message.verdict;
+	});
 	// A hook that's killed (its timeout) passes it on, so the gate can stop what it started.
 	for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.once(signal, () => gate.kill(signal));
 	const code = await new Promise((done) => {
 		gate.once("error", () => done(null));
 		gate.once("close", done);
 	});
-	// A stage can restore a previous cache input and leave that input's old pass
-	// reachable. Check the original inputs and child status before accepting any pass.
+	// Only the child we invoked can confirm the result of its run. A stale pass in
+	// the shared cache cannot satisfy it, and immediate expiry cannot reject it.
+	if (code !== 0) return result?.passed === false ? result : { passed: false };
+	if (!result?.passed || result.tree !== tree || result.tier !== tier) return { passed: false };
 	if (treeOf(root) !== tree || JSON.stringify(cacheInputs(root, config.gate)) !== JSON.stringify(inputs)) {
 		return { passed: false };
 	}
-	const verdict = verdictOf(root, tree, tier, config.gate, { inputs });
-	if (code !== 0 && verdict?.passed !== false) return { passed: false };
-	return verdict ?? { passed: false };
+	const key = stageKeys(root, config.gate, { inputs });
+	const stages = key(config.gate?.tiers?.[tier], tier === "full" ? FULL_VERDICT : undefined);
+	return { passed: stages !== undefined && stages === result.stages };
 }
 
 /** What an agent is told when the gate fails: where it failed, and the end of that stage's log. */

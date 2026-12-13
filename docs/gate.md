@@ -126,8 +126,12 @@ The verdict stores a keyed digest. External services and tools launched by stage
 toolchain stamp you refresh before gating. Use `--fresh` when you need to repeat checks against live services.
 
 Set `gate.cache.maxAgeMs` to a positive finite number of milliseconds to expire passes. For example,
-`cache: { maxAgeMs: 300_000 }` gives a pass five minutes. A full pass that reused earlier checks keeps their age.
-Without this setting, passes have no time limit. Failed verdicts still last 15 minutes.
+`cache: { maxAgeMs: 300_000 }` gives a pass five minutes. Age controls reuse on a later invocation.
+A successful gate satisfies the hook that started it if the tree, stages and cache inputs still match.
+When a full run reuses a default prefix that was current at planning, it can finish even if the prefix
+expires during the run. The recorded full result keeps the prefix's original verification time.
+Once expired, a later hook reruns the affected checks. Without this setting, passes have no time
+limit. Failed verdicts still last 15 minutes.
 
 Gates run on the same code with different stages keep a verdict each. The config is evaluated from the project's root,
 wherever a command runs.

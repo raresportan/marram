@@ -63,6 +63,12 @@ function planFor(root, gate, tier, tree, inputs, fresh, lookup = (selected) => v
 	return { priorDefault, plan: planGate(gate?.tiers, tier, { fresh, defaultVerdict: priorDefault }) };
 }
 
+/** A hook that started this process receives its result over IPC, separate from the cache and CLI reports. */
+async function tellHook(verdict) {
+	if (!process.connected) return;
+	await new Promise((done) => process.send({ type: "marram-gate", verdict }, () => done()));
+}
+
 const reasonText = {
 	"requested": "explicit gate run",
 	"fresh": "--fresh requested",
@@ -196,6 +202,7 @@ export async function gate(root, config, given) {
 		const stages = key(tiers[tier], tier === "full" ? FULL_VERDICT : undefined);
 		const covers = tier === "full" && passed && plan.coversDefault ? { coversDefault: key(tiers.default, COVERS_DEFAULT) } : {};
 		updateState(root, (state) => { state.trees[verdictKey(project, tier, stages)] = { passed, tier, stages, at: Date.now(), ...extra, ...covers }; });
+		return stages;
 	};
 
 	/** Run `stage`, and again while it failed with the machine asleep during it: whether it passed in the end. */
@@ -236,6 +243,7 @@ export async function gate(root, config, given) {
 		const failed = group.find((_, i) => !results[i]);
 		if (failed !== undefined) {
 			const log = join(dir, `${failed.name}.log`);
+			await tellHook({ passed: false, stage: failed.name, log });
 			verdict(false, { stage: failed.name, log });
 			say(`\nGate failed at ${failed.name}.`);
 			const excerpt = failureExcerpt(log);
@@ -248,9 +256,10 @@ export async function gate(root, config, given) {
 	report.completedAt = new Date().toISOString();
 	await saveReport();
 	// A file changed while the gate ran: what passed isn't what's there now, so the pass isn't recorded.
-	if (tree !== undefined && treeOf(root) === tree) {
+	if (!interrupted && tree !== undefined && treeOf(root) === tree) {
 		const verifiedAt = plan.reusedGroups > 0 ? priorDefault.verifiedAt ?? priorDefault.at : Date.now();
-		verdict(true, { verifiedAt });
+		const stages = verdict(true, { verifiedAt });
+		if (stages !== undefined) await tellHook({ passed: true, tree, tier, stages });
 	}
 	say(`\nGate passed (${Math.round((Date.now() - began) / 1000)}s).`);
 	await result({ seconds: Math.round((Date.now() - began) / 1000) });

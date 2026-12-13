@@ -636,6 +636,65 @@ test("direct and covering passes expire at the configured age in hooks", () => {
 	}
 });
 
+test("a fresh child satisfies the invoking hook even if its cache entry expires before handoff", () => {
+	for (const hook of ["finish", "pre-push"]) {
+		const repo = project();
+		try {
+			repo.configure({ default: [stage("d")] });
+			const path = join(repo.root, "marram.config.mjs");
+			writeFileSync(path, readFileSync(path, "utf8").replace('"logs":"logs"', '"logs":"logs","cache":{"maxAgeMs":1}'));
+			const clock = join(repo.root, "clock.mjs");
+			writeFileSync(clock, 'Date.now = () => process.argv[2] === "gate" ? 1_000 : 1_001;');
+			const sha = repo.commit("clean");
+			const input = hook === "pre-push" ? `refs/heads/main ${sha} refs/heads/main ${"0".repeat(sha.length)}\n` : "";
+			const invoke = () => spawnSync(process.execPath, [BIN, "hook", hook], {
+				cwd: repo.root, input, encoding: "utf8",
+				env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(clock).href}` },
+			});
+			const first = invoke();
+			assert.equal(first.status, 0, first.stdout + first.stderr);
+			assert.equal(repo.runs(), "d");
+			assert.equal(invoke().status, 0);
+			assert.equal(repo.runs(), "dd", "a later hook reruns the expired pass");
+		} finally {
+			repo.remove();
+		}
+	}
+});
+
+test("a prefix valid at planning satisfies that full push and retains its original age", () => {
+	const repo = project();
+	try {
+		const d = stage("d");
+		const f = { name: "f", run: ["node", "-e", 'const fs = require("node:fs"); fs.appendFileSync("runs", "f"); fs.writeFileSync(".toolchain.clock", "1010");'] };
+		writeFileSync(join(repo.root, "marram.config.mjs"), `export default ${JSON.stringify({
+			gate: { logs: "logs", prePush: "full", cache: { maxAgeMs: 10 }, tiers: { default: [d], full: [d, f] } },
+		})};\n`);
+		const clock = join(repo.root, "clock.mjs");
+		writeFileSync(clock, 'import { readFileSync } from "node:fs"; Date.now = () => Number(readFileSync(".toolchain.clock", "utf8"));');
+		const stamp = join(repo.root, ".toolchain.clock");
+		const sha = repo.commit("clean");
+		const run = (args, input = "") => spawnSync(process.execPath, [BIN, ...args], {
+			cwd: repo.root, input, encoding: "utf8", env: { ...process.env, NODE_OPTIONS: `--import=${pathToFileURL(clock).href}` },
+		});
+		const push = () => run(["hook", "pre-push"], `refs/heads/main ${sha} refs/heads/main ${"0".repeat(sha.length)}\n`);
+		writeFileSync(stamp, "1000");
+		assert.equal(run(["gate"]).status, 0);
+		writeFileSync(stamp, "1009");
+		const first = push();
+		assert.equal(first.status, 0, first.stdout + first.stderr);
+		assert.equal(repo.runs(), "df");
+		const { trees } = JSON.parse(readFileSync(join(repo.root, ".git", "marram-gate.json"), "utf8"));
+		const full = Object.values(trees).find((verdict) => verdict.tier === "full");
+		assert.equal(full.at, 1010);
+		assert.equal(full.verifiedAt, 1000);
+		assert.equal(push().status, 0);
+		assert.equal(repo.runs(), "dfdf", "the subsequent push reruns the expired prefix");
+	} finally {
+		repo.remove();
+	}
+});
+
 test("reusing a default pass in full does not extend the lifetime of those checks", () => {
 	const repo = project();
 	try {
