@@ -144,8 +144,8 @@ exec node "$(git rev-parse --show-toplevel)/node_modules/@raresportan/marram/bin
 
 Point git at them with `git config core.hooksPath .githooks`.
 See [Claude Code setup](agents/claude-code.md) for the `UserPromptSubmit` and `Stop` hooks,
-[Codex setup](agents/codex.md) for project instructions, or [the generic completion command](agents/generic.md)
-for other clients.
+[Codex setup](agents/codex.md) and [Cursor setup](agents/cursor.md) for project instructions,
+or [the generic completion command](agents/generic.md) for other clients.
 
 ## JSON for CI
 
