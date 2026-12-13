@@ -164,12 +164,24 @@ path (`"$1"` in a shell hook) and propagate its nonzero exit status.
 
 If you're adding a new hook to a directory owned by this repository, save
 the following as `commit-msg` in that directory. This example assumes Marram
-is installed at the Git root. For a nested project, change into the project
-directory before running Marram.
+and its configuration are at the Git root.
 
 ```sh
 #!/bin/sh
 exec node "$(git rev-parse --show-toplevel)/node_modules/@raresportan/marram/bin/marram.mjs" commit-lint "$1"
+```
+
+For a configuration in a nested project, use this version and replace
+`apps/Example project` with the directory containing `marram.config.mjs`.
+The hook resolves the message path from its starting directory before
+changing directories so both relative and absolute paths work.
+
+```sh
+#!/bin/sh
+message=$(node -p 'require("node:path").resolve(process.argv[1])' -- "$1") || exit 1
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root/apps/Example project" || exit 1
+exec node "$root/node_modules/@raresportan/marram/bin/marram.mjs" commit-lint "$message"
 ```
 
 On Unix, run `chmod +x "$(git rev-parse --git-path hooks)/commit-msg"`.

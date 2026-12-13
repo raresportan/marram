@@ -18,7 +18,8 @@ function repository() {
 	const empty = join(root, "..", `${root.split(/[\\/]/).at(-1)}.gitconfig`);
 	writeFileSync(empty, "");
 	const env = { ...process.env, GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: "1" };
-	const git = (...args) => spawnSync("git", args, { cwd: root, env, encoding: "utf8" }).stdout.trim();
+	const gitResult = (...args) => spawnSync("git", args, { cwd: root, env, encoding: "utf8" });
+	const git = (...args) => gitResult(...args).stdout.trim();
 	git("init", "-q");
 	const run = (cwd, args, input) => spawnSync(process.execPath, [BIN, ...args], { cwd, env, input, encoding: "utf8" });
 	const marram = (cwd, ...args) => run(cwd, args);
@@ -32,7 +33,7 @@ function repository() {
 		rmSync(root, { recursive: true, force: true });
 		rmSync(empty, { force: true });
 	};
-	return { root, git, marram, push, install, remove };
+	return { root, git, gitResult, marram, push, install, remove };
 }
 
 test("init writes the config from package.json's scripts, ignores the logs, and installs a pre-push hook; a second run changes nothing", () => {
@@ -319,6 +320,52 @@ test("init says when Marram isn't installed yet, and doctor that the hook can't 
 		repo.remove();
 	}
 });
+
+for (const nested of [false, true]) {
+	test(`the documented ${nested ? "nested" : "root"} commit-msg hook accepts Git's relative and absolute message paths`, () => {
+		const guide = readFileSync(new URL("../../../../docs/gate.md", import.meta.url), "utf8");
+		const section = guide.split("### Install the commit-message hook")[1];
+		const hooks = [...section.matchAll(/```sh\n(#![\s\S]*?)\n```/g)];
+		const [, hook] = hooks[nested ? 1 : 0];
+		const repo = repository();
+		try {
+			repo.install();
+			repo.git("config", "user.name", "Guide fixture");
+			repo.git("config", "user.email", "fixture@example.test");
+			repo.git("config", "commit.gpgsign", "false");
+			repo.git("config", "core.hooksPath", ".team-hooks");
+			const folder = nested ? join(repo.root, "apps", "Example project") : repo.root;
+			mkdirSync(folder, { recursive: true });
+			writeFileSync(join(folder, "marram.config.mjs"), 'export default { review: { classes: "classes.md" } };');
+			writeFileSync(join(folder, "classes.md"), "| Class | What goes wrong |\n| --- | --- |\n| **state**: state | state disagrees |\n");
+			mkdirSync(join(repo.root, ".team-hooks"));
+			const hookPath = join(repo.root, ".team-hooks", "commit-msg");
+			writeFileSync(hookPath, hook + "\n");
+			chmodSync(hookPath, 0o755);
+			const commit = (...args) => repo.gitResult("commit", "--allow-empty", ...args);
+			const ordinary = commit("-m", "Update the counter");
+			assert.equal(ordinary.status, 0, ordinary.stdout + ordinary.stderr);
+			const review = "Fix review findings";
+			const annotation = "Class: state. Rung: lint (the rule catches the defect)";
+			const rejected = commit("-m", review);
+			assert.equal(rejected.status, 1, rejected.stdout + rejected.stderr);
+			assert.match(rejected.stderr, /Class: <state-state>\. Rung:/);
+			const corrected = commit("-m", review, "-m", annotation);
+			assert.equal(corrected.status, 0, corrected.stdout + corrected.stderr);
+			const absolute = join(repo.root, "message with spaces.txt");
+			writeFileSync(absolute, `${review}\n`);
+			const run = () => repo.gitResult("hook", "run", "commit-msg", "--", absolute);
+			const absoluteRejected = run();
+			assert.equal(absoluteRejected.status, 1, absoluteRejected.stdout + absoluteRejected.stderr);
+			assert.match(absoluteRejected.stderr, /Class: <state-state>\. Rung:/);
+			writeFileSync(absolute, `${review}\n\n${annotation}\n`);
+			const absoluteCorrected = run();
+			assert.equal(absoluteCorrected.status, 0, absoluteCorrected.stdout + absoluteCorrected.stderr);
+		} finally {
+			repo.remove();
+		}
+	});
+}
 
 test("doctor names each problem in the setup, with what to do about it", () => {
 	const repo = repository();
