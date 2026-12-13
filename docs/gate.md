@@ -113,10 +113,12 @@ rewrites: ["src/generated/**", "test/fixtures/**"],
 ```
 
 A write to a listed file doesn't stop a pass from being recorded, so an edit undone there goes unseen. Changing the list
-voids passes recorded under the old one. Gate logs contain the output from the original run. Reuse skips running a command again, so it leaves its side effects and generated files
-as they currently are. Use `marram gate full --fresh` when a skipped build would leave stale or missing output, or
-when later stages need a side effect to happen on every run. Put required setup and verification in one stage when
-they must run together.
+voids passes recorded under the old one.
+
+Gate logs contain the output from the original run. Reuse skips running a command again, so it leaves its side
+effects and generated files as they currently are. Use `marram gate full --fresh` when a skipped build would leave
+stale or missing output, or when later stages need a side effect to happen on every run. Put required setup and
+verification in one stage when they must run together.
 
 Run `marram gate full --explain` to preview groups, stage decisions and the finish and pre-push requirements for
 the current working tree. Add `--fresh` to see an explicit run without stage reuse. Hooks still follow their own

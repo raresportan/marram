@@ -2,26 +2,46 @@
 
 Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and before) have no entries here.
 
-## Unreleased
+## 0.7.0 — 2026-12-13
 
+### Added
+
+- `gate.cache.inputs` selects what else a verdict depends on: `runtime: true` keys it to Marram's Node version, platform
+  and CPU architecture, and `files` to the contents of the files it lists, even ones Git ignores.
+- `gate.cache.maxAgeMs` expires cached passes after that many milliseconds.
+- `marram gate <tier> --explain` previews the groups, each stage's decision and what `finish` and `pre-push` require,
+  without running anything; `--json` gives the decisions with their reason codes.
+- `gate.rewrites` lists files a check rewrites the same way on every run, so writing them doesn't void its pass (see
+  Changed).
 - `marram init` supports explicit generic, Node, React and Electron presets and reports unknown flags as usage errors.
+- `marram init` warns when it leaves the default tier empty. Automatic discovery now skips blank scripts and npm's starter test placeholder.
+- `marram doctor` reports a probe patch that no longer applies to the code, which the probe used to find only when it ran.
+- Docs: a five-minute quickstart; completion setups for Claude Code, Codex, Cursor and any other agent; and a GitHub
+  Actions workflow for projects on Marram (`docs/ci/`).
 
-- The repository's `npm run prepare` preserves contributors' configured Git hook paths and existing hooks.
+### Changed
+
+- A default or full gate records a pass only if no file in the tree, and no selected cache input, was written while its checks ran, even if it was put back. An edit undone mid-run, by a person or by a check, used to pass the gate. The gate names the files, and hooks reject the run. A check that rewrites tracked files the same way each run lists them in the new `gate.rewrites`, which also keys verdicts.
 - Default and full enforcement require at least one configured stage, even when an older run recorded an empty pass.
 - Full gates reuse matching stage occurrences once. Older full verdicts expire, including their coverage of the default tier.
 - Cross-tier reuse requires matching leading groups. This change invalidates earlier full passes and their default coverage.
+- Any unexpected error, including a `marram.config.mjs` that throws as it loads, makes `marram` print one line and exit with the code that blocks: 2 for `hook claude-stop`, which Claude Code let through on 1, and 1 otherwise. `MARRAM_DEBUG=1` prints the stack.
+
+### Fixed
+
 - Completion and pre-push hooks reject a failed gate even if it restores an input with an older cached pass.
 - A gate's own successful result satisfies the invoking hook even if that pass expires before handoff.
 - Default and full gate previews work outside Git and show that the completion and push hooks need a working tree.
-- `marram init` warns when it leaves the default tier empty. Automatic discovery now skips blank scripts and npm's starter test placeholder.
-- A directory or unreadable `gate.cache.inputs.files` entry is reported by `marram doctor`, gate previews inside Git, and the default and full gates. If an input becomes unreadable during a run, the gate fails and keeps its logs. Hooks report the input path, and `claude-stop` sends the turn back.
-- Any unexpected error, including a `marram.config.mjs` that throws as it loads, makes `marram` print one line and exit with the code that blocks: 2 for `hook claude-stop`, which Claude Code let through on 1, and 1 otherwise. `MARRAM_DEBUG=1` prints the stack.
 - Outside a Git working tree, the default and full gates run their checks and say that no verdict is recorded, instead of crashing once the checks finish. Hooks there stop with an explanation, and `pre-push` says when it can't read a pushed commit.
+- A directory or unreadable `gate.cache.inputs.files` entry is reported by `marram doctor`, gate previews inside Git, and the default and full gates. If an input becomes unreadable during a run, the gate fails and keeps its logs. Hooks report the input path, and `claude-stop` sends the turn back.
+- A project opened through a link, a symlinked temporary folder or a Windows short path no longer has `gate.rewrites` ignored or files named as `../../…` when the gate sees files written during its run.
+
+### Repository
+
+- The repository's `npm run prepare` preserves contributors' configured Git hook paths and existing hooks.
 - Every code block in the docs is run, checked or listed with why it isn't. The quickstart and the generic agent guide run end to end in the test suite.
 - `models/Handoff.tla` checks every interleaving of a hook, the gate it starts, edits, other gates and cache expiry.
-- **Changed:** a default or full gate records a pass only if no file in the tree, and no selected cache input, was written while its checks ran, even if it was put back. An edit undone mid-run, by a person or by a check, used to pass the gate. The gate names the files, and hooks reject the run. A check that rewrites tracked files the same way each run lists them in the new `gate.rewrites`, which also keys verdicts.
-- A project opened through a link, a symlinked temporary folder or a Windows short path no longer has `gate.rewrites` ignored or files named as `../../…` when the gate sees files written during its run.
-- `marram doctor` reports a probe patch that no longer applies to the code, which the probe used to find only when it ran. Marram's own fast tier now runs `marram doctor`.
+- Marram's own fast tier runs `marram doctor`.
 
 ## 0.6.2 — 2026-11-29
 
