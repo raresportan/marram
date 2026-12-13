@@ -308,8 +308,12 @@ test("default and full gate previews show their plans outside Git without runnin
 		writeFileSync(join(root, "marram.config.mjs"), `
 			const stage = (name) => ({ name, run: ["node", "-e", 'require("node:fs").writeFileSync("ran", "")'] });
 			const check = stage("check");
-			export default { gate: { prePush: "full", tiers: { default: [check], full: [check, stage("build")] } } };
+			export default { gate: {
+				prePush: "full", cache: { inputs: { files: ["stamp"] } },
+				tiers: { default: [check], full: [check, stage("build")] },
+			} };
 		`);
+		mkdirSync(join(root, "stamp"));
 		const preview = (args) => spawnSync(process.execPath, [BIN, "gate", ...args, "--explain"], {
 			cwd: root, encoding: "utf8",
 		});
@@ -329,7 +333,7 @@ test("default and full gate previews show their plans outside Git without runnin
 			assert.deepEqual(result.finish, { tier: "default", action: "blocked", reason: "tree-unavailable" });
 			assert.deepEqual(result.push, { tier: "full", action: "blocked", reason: "tree-unavailable" });
 		}
-		assert.deepEqual(readdirSync(root), ["marram.config.mjs"]);
+		assert.deepEqual(readdirSync(root).sort(), ["marram.config.mjs", "stamp"]);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

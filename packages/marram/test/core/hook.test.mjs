@@ -868,7 +868,76 @@ test("a cache input that can't be fingerprinted blocks the gate and every hook w
 		assert.equal(repo.gate("fast").status, 0, "the fast gate records no verdict, so it doesn't read cache inputs");
 		assert.equal(repo.runs(), "", "no stage ran with an unreadable input");
 		const doctor = run(["doctor"]);
-		assert.match(doctor.stdout + doctor.stderr, named);
+		assert.equal(doctor.status, 1, doctor.stdout + doctor.stderr);
+		assert.match(doctor.stdout, /(?:^|\n)✗ Cannot fingerprint gate\.cache\.inputs\.files entry "\.toolchain"/);
+		assert.ok(!crashed(doctor), doctor.stderr);
+	} finally {
+		repo.remove();
+	}
+});
+
+test("in Git a preview reports an unreadable cache input for every tier without running checks", () => {
+	const repo = project();
+	try {
+		const check = stage("d");
+		writeFileSync(join(repo.root, "marram.config.mjs"), `export default ${JSON.stringify({
+			gate: { logs: "logs", cache: { inputs: { files: [".toolchain"] } }, tiers: { fast: [check], default: [check], full: [check] } },
+		})};\n`);
+		repo.commit("one");
+		mkdirSync(join(repo.root, ".toolchain"));
+		const named = /Cannot fingerprint gate\.cache\.inputs\.files entry "\.toolchain"/;
+		for (const [tier, args] of [["fast", ["fast"]], ["default", []], ["full", ["full"]]]) {
+			const text = repo.gate(...args, "--explain");
+			assert.equal(text.status, 1, tier);
+			assert.match(text.stderr, named);
+			assert.doesNotMatch(text.stderr, /\n\s+at /);
+			const machine = repo.gate(...args, "--explain", "--json");
+			assert.equal(machine.status, 1, tier);
+			assert.doesNotMatch(machine.stderr, /\n\s+at /);
+			const report = JSON.parse(machine.stdout);
+			assert.deepEqual(report, { tier, stages: [], passed: false, error: report.error });
+			assert.match(report.error, named);
+		}
+		assert.equal(repo.runs(), "");
+		assert.equal(existsSync(join(repo.root, "logs")), false);
+	} finally {
+		repo.remove();
+	}
+});
+
+test("a cache input that becomes unreadable during passing checks fails the run and explains why", () => {
+	const repo = project();
+	try {
+		const mutate = { name: "mutate", run: ["node", "-e", `
+			const fs = require("node:fs");
+			fs.unlinkSync(".toolchain");
+			fs.mkdirSync(".toolchain");
+		`] };
+		writeFileSync(join(repo.root, "marram.config.mjs"), `export default ${JSON.stringify({
+			gate: { logs: "logs", cache: { inputs: { files: [".toolchain"] } }, tiers: { default: [mutate], full: [mutate] } },
+		})};\n`);
+		repo.commit("one");
+		const stamp = join(repo.root, ".toolchain");
+		const named = /Cannot fingerprint gate\.cache\.inputs\.files entry "\.toolchain"/;
+		for (const args of [[], ["full", "--fresh"]]) {
+			writeFileSync(stamp, "regular file");
+			const run = repo.gate(...args, "--json");
+			assert.equal(run.status, 1, run.stdout + run.stderr);
+			assert.doesNotMatch(run.stderr, /Gate passed|\n\s+at /);
+			const report = JSON.parse(run.stdout);
+			assert.equal(report.passed, false);
+			assert.match(report.error, named);
+			assert.deepEqual(report.stages.map(({ name, code }) => [name, code]), [["mutate", 0]]);
+			const disk = JSON.parse(readFileSync(join(report.logs, "report.json"), "utf8"));
+			assert.equal(disk.passed, false);
+			assert.equal(disk.error, report.error);
+			rmSync(stamp, { recursive: true });
+		}
+		assert.equal(existsSync(join(repo.root, ".git", "marram-gate.json")), false);
+		writeFileSync(stamp, "regular file");
+		const finish = repo.finish();
+		assert.equal(finish.status, 1, finish.stdout + finish.stderr);
+		assert.match(finish.stdout, named, "the running gate sends the cause back to the hook");
 	} finally {
 		repo.remove();
 	}

@@ -14,7 +14,7 @@ Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and befo
 - A gate's own successful result satisfies the invoking hook even if that pass expires before handoff.
 - Default and full gate previews work outside Git and show that the completion and push hooks need a working tree.
 - `marram init` warns when it leaves the default tier empty. Automatic discovery now skips blank scripts and npm's starter test placeholder.
-- A `gate.cache.inputs.files` entry that is a directory or unreadable is reported by `marram doctor`, the default and full gates and every hook, instead of crashing them. `claude-stop` now sends the turn back rather than letting it end.
+- A directory or unreadable `gate.cache.inputs.files` entry is reported by `marram doctor`, gate previews inside Git, and the default and full gates. If an input becomes unreadable during a run, the gate fails and keeps its logs. Hooks report the input path, and `claude-stop` sends the turn back.
 
 ## 0.6.2 — 2026-11-29
 

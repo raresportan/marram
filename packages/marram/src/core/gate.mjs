@@ -14,7 +14,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { COVERS_DEFAULT, FULL_VERDICT, cacheInputs, projectTreeKey, readCacheInputs, stageKeys, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
+import { COVERS_DEFAULT, FULL_VERDICT, projectTreeKey, readCacheInputs, stageKeys, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
 import { spawnable } from "./command.mjs";
 import { enforcementProblem } from "./config.mjs";
 import { planGate } from "./gate-plan.mjs";
@@ -69,6 +69,13 @@ async function tellHook(verdict) {
 	await new Promise((done) => process.send({ type: "marram-gate", verdict }, () => done()));
 }
 
+async function rejectBeforeRun(tier, json, error) {
+	console.error(error);
+	await tellHook({ passed: false, error });
+	if (json) await printJson({ tier, stages: [], passed: false, error });
+	await exitWhenWritten(1);
+}
+
 const reasonText = {
 	"requested": "explicit gate run",
 	"fresh": "--fresh requested",
@@ -84,8 +91,9 @@ const reasonText = {
 
 async function explain(root, gate, tier, fresh, { json, say }) {
 	const inGit = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" }).stdout?.trim() === "true";
+	const { inputs, error } = inGit ? readCacheInputs(root, gate) : {};
+	if (error !== undefined) return rejectBeforeRun(tier, json, error);
 	const tree = inGit ? treeOf(root, { readOnly: true }) : undefined;
-	const inputs = tree === undefined ? undefined : cacheInputs(root, gate);
 	const verdicts = new Map();
 	const lookup = (selected) => {
 		if (!verdicts.has(selected)) verdicts.set(selected, tree === undefined ? undefined : verdictOf(root, tree, selected, gate, { inputs }));
@@ -119,17 +127,13 @@ export async function gate(root, config, given) {
 		await exitWhenWritten(1);
 	}
 	const { logs = ".verify", keep = 20, progress, tiers, sleepGapMs = 30_000 } = config.gate ?? {};
-	// The fast gate records no verdict, so only the default and full gates fingerprint cache inputs.
-	const read = tier === "fast" ? {} : readCacheInputs(root, config.gate);
 	const problem = enforcementProblem(config.gate, tier) ??
-		(!Array.isArray(tiers?.[tier]) ? `marram.config.mjs has no gate.tiers.${tier}: a list of stages.` : undefined) ??
-		read.error;
-	if (problem !== undefined) {
-		console.error(problem);
-		if (json) await printJson({ tier, stages: [], passed: false, error: problem });
-		await exitWhenWritten(1);
-	}
+		(!Array.isArray(tiers?.[tier]) ? `marram.config.mjs has no gate.tiers.${tier}: a list of stages.` : undefined);
+	if (problem !== undefined) return rejectBeforeRun(tier, json, problem);
 	if (preview) return explain(root, config.gate, tier, fresh, { json, say });
+	// A fast run records no verdict. Its preview can still describe hook reuse inside Git.
+	const { inputs, error } = tier === "fast" ? {} : readCacheInputs(root, config.gate);
+	if (error !== undefined) return rejectBeforeRun(tier, json, error);
 	const dir = await startRun(join(root, logs), tier);
 	await pruneLogs(join(root, logs), keep);
 	/** @type {import("./gate.mjs").GateRunReport} */
@@ -193,14 +197,12 @@ export async function gate(root, config, given) {
 	// A fast pass doesn't make a change done, so only the default and full gates record a verdict.
 	const tree = tier === "fast" ? undefined : treeOf(root);
 	const project = tree === undefined ? undefined : projectTreeKey(root, tree);
-	const inputs = tree === undefined ? undefined : read.inputs;
 	const { priorDefault, plan } = planFor(root, config.gate, tier, tree, inputs, fresh);
 	// A verdict keeps a key for the stages it ran, and a full pass the key of the default stages it covered: only keys,
 	// since stages' commands and environment may hold secrets. A hook counts it only while the configuration gives the
 	// same stages (see verdictOf).
-	const verdict = (passed, extra = {}) => {
-		if (project === undefined) return;
-		if (JSON.stringify(readCacheInputs(root, config.gate).inputs) !== JSON.stringify(inputs)) return;
+	const verdict = (currentInputs, passed, extra) => {
+		if (project === undefined || JSON.stringify(currentInputs) !== JSON.stringify(inputs)) return;
 		const key = stageKeys(root, config.gate, { create: true, inputs });
 		const stages = key(tiers[tier], tier === "full" ? FULL_VERDICT : undefined);
 		const covers = tier === "full" && passed && plan.coversDefault ? { coversDefault: key(tiers.default, COVERS_DEFAULT) } : {};
@@ -247,7 +249,7 @@ export async function gate(root, config, given) {
 		if (failed !== undefined) {
 			const log = join(dir, `${failed.name}.log`);
 			await tellHook({ passed: false, stage: failed.name, log });
-			verdict(false, { stage: failed.name, log });
+			if (project !== undefined) verdict(readCacheInputs(root, config.gate).inputs, false, { stage: failed.name, log });
 			say(`\nGate failed at ${failed.name}.`);
 			const excerpt = failureExcerpt(log);
 			if (excerpt) say(excerpt);
@@ -255,13 +257,22 @@ export async function gate(root, config, given) {
 			await exitWhenWritten(1);
 		}
 	}
+	const current = tree === undefined ? {} : readCacheInputs(root, config.gate);
+	if (current.error !== undefined) {
+		report.error = current.error;
+		await saveReport();
+		console.error(current.error);
+		await tellHook({ passed: false, error: current.error });
+		await result({});
+		await exitWhenWritten(1);
+	}
 	report.passed = true;
 	report.completedAt = new Date().toISOString();
 	await saveReport();
 	// A file changed while the gate ran: what passed isn't what's there now, so the pass isn't recorded.
 	if (!interrupted && tree !== undefined && treeOf(root) === tree) {
 		const verifiedAt = plan.reusedGroups > 0 ? priorDefault.verifiedAt ?? priorDefault.at : Date.now();
-		const stages = verdict(true, { verifiedAt });
+		const stages = verdict(current.inputs, true, { verifiedAt });
 		if (stages !== undefined) await tellHook({ passed: true, tree, tier, stages });
 	}
 	say(`\nGate passed (${Math.round((Date.now() - began) / 1000)}s).`);

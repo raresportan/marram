@@ -53,7 +53,9 @@ async function judge(root, config, tree, show, tier = "default") {
 	// the shared cache cannot satisfy it, and immediate expiry cannot reject it.
 	if (code !== 0) return result?.passed === false ? result : { passed: false };
 	if (!result?.passed || result.tree !== tree || result.tier !== tier) return { passed: false };
-	if (treeOf(root) !== tree || JSON.stringify(readCacheInputs(root, config.gate).inputs) !== JSON.stringify(inputs)) {
+	const current = readCacheInputs(root, config.gate);
+	if (current.error !== undefined) return { passed: false, error: current.error };
+	if (treeOf(root) !== tree || JSON.stringify(current.inputs) !== JSON.stringify(inputs)) {
 		return { passed: false };
 	}
 	const key = stageKeys(root, config.gate, { inputs });

@@ -24,7 +24,9 @@ test("real configuration, plans, cached verdicts and JSON reports satisfy their 
 		writeFileSync(join(root, "marram.config.mjs"), `
 			const check = { name: "check", run: ["node", "-e", ""], env: { CI: "1" } };
 			const build = { name: "build", run: ["node", "-e",
-				'if (require("node:fs").existsSync("broken")) { console.error("not ok: broken build"); process.exitCode = 1; }'
+				'const fs = require("node:fs"); ' +
+				'if (fs.existsSync("broken")) { console.error("not ok: broken build"); process.exitCode = 1; } ' +
+				'if (fs.existsSync("break-cache")) fs.mkdirSync(".stamp");'
 			] };
 			export default { gate: {
 				tiers: { default: [check], full: [check, build] },
@@ -54,6 +56,8 @@ test("real configuration, plans, cached verdicts and JSON reports satisfy their 
 		const passed = run(0, "full");
 		const fullPass = verdictOf(root, treeOf(root), "full", gate);
 		const reusedPlan = planGate(gate.tiers, "full", { mode: "hook", verdict: fullPass });
+		writeFileSync(join(root, "break-cache"), "");
+		const unreadable = run(1, "full", "--fresh");
 
 		// Check the observed values as fresh TypeScript literals. Assigning the result
 		// of a declared function directly would only check the declaration against itself.
@@ -70,6 +74,7 @@ test("real configuration, plans, cached verdicts and JSON reports satisfy their 
 			["passed", passed, "Extract<GateJsonReport, { passed: true }>"],
 			["failed", failed, "Extract<GateJsonReport, { failedAt: string }>"],
 			["unconfigured", unconfigured, "Extract<GateJsonReport, { error: string }>"],
+			["unreadable", unreadable, "Extract<GateJsonReport, { error: string; logs: string }>"],
 			["reusedStage", failed.stages[0], "ReusedStage"],
 			["failedStage", failed.stages[1], "ExecutedStage"],
 			["preview", preview, "GatePreview"],

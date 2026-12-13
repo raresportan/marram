@@ -19,6 +19,7 @@ export interface GateRunReport {
 	stages: StageReport[];
 	passed: boolean;
 	completedAt?: string;
+	error?: string;
 }
 
 export interface ReportFailure {
@@ -30,7 +31,8 @@ export interface ReportFailure {
 type ReportOutcome =
 	| { passed: true; completedAt: string; seconds: number; failedAt?: never; interrupted?: never; error?: never }
 	| (ReportFailure & { passed: false; interrupted?: never; error?: never })
-	| { passed: false; interrupted: true; failedAt?: never; error?: never };
+	| { passed: false; interrupted: true; failedAt?: never; error?: never }
+	| { passed: false; error: string; failedAt?: never; interrupted?: never };
 
 export type GateJsonReport =
 	| (GateRunReport & { logs: string } & ReportOutcome)

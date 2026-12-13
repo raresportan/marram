@@ -121,7 +121,9 @@ cache: { inputs: { runtime: true, files: [".toolchain-stamp"] } },
 
 `runtime: true` keys verdicts to Marram's Node version, platform and CPU architecture. `files` lists paths relative
 to the project root. Marram fingerprints file contents even if Git ignores the file, and gives a missing file its
-own fingerprint. A selected file must be readable if it exists. Keep selected inputs stable throughout a run.
+own fingerprint. A selected file must be readable if it exists. If it becomes unreadable during an otherwise
+passing default or full run, the gate reports the path, exits nonzero and keeps the stage logs.
+Keep selected inputs stable throughout a run.
 The verdict stores a keyed digest. External services and tools launched by stages need an explicit input, such as a
 toolchain stamp you refresh before gating. Use `--fresh` when you need to repeat checks against live services.
 
