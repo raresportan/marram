@@ -111,9 +111,10 @@ and `.bin`, is made again in the copy. Each of its links that leads into the rep
 copy instead, so a fault patched into a workspace package is the one its check loads. A folder counts when it has a
 link in it or one level below, as scoped packages do. Links nested deeper still lead to the working tree.
 
-Marram probes eight of its own guards this way in the full gate. The patches cover an empty enforcement tier passing,
+Marram probes nine of its own guards this way in the full gate. The patches cover an empty enforcement tier passing,
 a repeated full stage skipped after an input changes, a full gate skipping default groups that aren't where it starts,
-a failed hook gate borrowing a stale pass, an edit undone during a gate run passing it, a shared cache verdict
+a failed hook gate borrowing a stale pass, an edit undone during a gate run passing it, a probe patch that no longer applies going unreported until the probes run, a shared cache verdict
 across nested projects, a missing IPC handler, and a restart check left in an uncalled helper.
-The patches are in `probes/`. They need the same Electron
+The patches are in `probes/`. Marram's own fast tier runs `marram doctor`, which reports a patch that no longer
+applies, so an edit that breaks one is found before a push. They need the same Electron
 environment as Tally's journeys. Each command gets five minutes. Set `PROBE_TIMEOUT_MS` to change that.

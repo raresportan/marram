@@ -30,7 +30,10 @@ Ignore `.verify/` in Git, install Marram as a development tool, and run `npx mar
 - a stage command that isn't on PATH;
 - logs that Git doesn't ignore;
 - a hook that's missing, not executable, or points at a Marram that isn't installed;
-- a mistake-classes doc or probe patch that doesn't exist.
+- a mistake-classes doc or probe patch that doesn't exist;
+- a probe patch that no longer applies to the code, because an edit near what it changes moved or changed those lines.
+  Make the same fault in the current code and write the patch again. A project can run `marram doctor` as a gate stage,
+  so this is found before a push rather than when the probes next run.
 
 It exits 1 when there's a problem to fix.
 For a plain Node CLI, a stage can run `["node", "--test"]`. The TypeScript lints and Electron adapter are optional.

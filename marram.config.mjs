@@ -5,7 +5,10 @@ const npm = (name, ...args) => ({ name, run: ["npm", ...args] });
 const together = (stage) => ({ ...stage, concurrent: true });
 const fast = [
 	npm("build", "run", "build", "-w", "@raresportan/marram"),
-	...[npm("typecheck", "run", "typecheck"), npm("unit", "test"), { name: "independent", run: ["node", "scripts/independent.mjs"] }, { name: "rules", run: ["node", "scripts/rules.mjs"] }].map(together),
+	...[npm("typecheck", "run", "typecheck"), npm("unit", "test"), { name: "independent", run: ["node", "scripts/independent.mjs"] }, { name: "rules", run: ["node", "scripts/rules.mjs"] },
+		// The setup as marram doctor reads it, each probe's patch included: an edit that stops one applying is found
+		// before a push, not in CI's full gate.
+		{ name: "doctor", run: ["node", "packages/marram/bin/marram.mjs", "doctor"] }].map(together),
 ];
 const tally = (tier) => ({ name: "tally", run: ["npm", "run", tier, "-w", "tally"] });
 // The TLA+ models (models/), checked over every interleaving: seconds, so not in the fast tier.
@@ -42,6 +45,11 @@ export default {
 				name: "an edit undone while the gate runs cannot pass it",
 				patch: "probes/unseen-undone-edit.patch",
 				test: { file: "packages/marram/test/core/hook.test.mjs", name: "a pass on files written while the gate ran isn't recorded, though they're back as they were", assertion: "finish accepted a pass on a file written while the gate ran" },
+			},
+			{
+				name: "a probe whose patch no longer applies is found before a push",
+				patch: "probes/unchecked-stale-patch.patch",
+				test: { file: "packages/marram/test/core/setup.test.mjs", name: "doctor names each problem in the setup, with what to do about it", assertion: "✗ probe \"stale\": probes/stale.patch no longer applies (error: patch failed: value.txt:1), so the probe can't run: make the same fault in the current code and write the patch again" },
 			},
 			{
 				name: "a failed hook gate cannot borrow a stale pass",

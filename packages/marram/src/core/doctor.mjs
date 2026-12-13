@@ -2,9 +2,10 @@
 //
 // It reads the setup, not the code: the config (all of it, as every command checks it), whether each tier runs
 // something and each stage's command is there to run, whether the gate's logs are kept out of Git, whether git runs the
-// hooks that gate a push and check review fixes, and whether the files the config names exist. A problem exits 1; a
+// hooks that gate a push and check review fixes, whether the files the config names exist, and whether each probe's
+// patch still applies to the code, which an edit near what it changes stops it doing. A problem exits 1; a
 // warning is something the project may mean, such as no full tier, and doesn't.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { classesIn } from "./commit-lint.mjs";
@@ -135,9 +136,24 @@ export async function diagnose(from = process.cwd()) {
 		else ok(`${config.review.classes} lists the mistake classes`);
 	}
 
-	for (const fault of config.probes?.faults ?? []) {
-		if (!existsSync(join(root, fault.patch))) problem(`probe "${fault.name}": its patch, ${fault.patch}, doesn't exist`);
+	// As probe applies them: from the repository's top, to the files as they are.
+	const faults = config.probes?.faults ?? [];
+	let applying = 0;
+	for (const fault of faults) {
+		const patch = resolve(root, fault.patch);
+		if (!existsSync(patch)) {
+			problem(`probe "${fault.name}": its patch, ${fault.patch}, doesn't exist`);
+			continue;
+		}
+		if (top === undefined) continue;
+		const checked = spawnSync("git", ["apply", "--check", "--whitespace=nowarn", patch], { cwd: top, encoding: "utf8" });
+		if (checked.status === 0) applying += 1;
+		else {
+			const why = (checked.stderr || checked.error?.message || "").trim().split("\n")[0];
+			problem(`probe "${fault.name}": ${fault.patch} no longer applies (${why}), so the probe can't run: make the same fault in the current code and write the patch again`);
+		}
 	}
+	if (faults.length > 0 && applying === faults.length) ok(`each probe's patch applies to the code`);
 	return findings;
 }
 

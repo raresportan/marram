@@ -418,9 +418,13 @@ test("doctor names each problem in the setup, with what to do about it", () => {
 			'export default {',
 			'	gate: { tiers: { fast: tests, default: tests } },',
 			'	review: { classes: "docs/classes.md" },',
-			'	probes: { faults: [{ name: "gone", patch: "probes/gone.patch", run: ["node", "x"], expect: "y" }] },',
+			'	probes: { faults: [{ name: "gone", patch: "probes/gone.patch", run: ["node", "x"], expect: "y" }, { name: "stale", patch: "probes/stale.patch", run: ["node", "x"], expect: "y" }] },',
 			'};',
 		].join("\n"));
+		// A patch made before the code it changes was edited: the probe would find it doesn't apply only when it runs.
+		mkdirSync(join(repo.root, "probes"));
+		writeFileSync(join(repo.root, "probes", "stale.patch"), "--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-old\n+faulty\n");
+		writeFileSync(join(repo.root, "value.txt"), "edited\n");
 		mkdirSync(join(repo.root, ".githooks"));
 		writeFileSync(join(repo.root, ".githooks", "pre-push"), `#!/bin/sh\nexec node "$(git rev-parse --show-toplevel)/node_modules/@raresportan/marram/bin/marram.mjs" hook pre-push\n`);
 		chmodSync(join(repo.root, ".githooks", "pre-push"), 0o644);
@@ -436,10 +440,13 @@ test("doctor names each problem in the setup, with what to do about it", () => {
 			"! No commit-msg hook in .githooks runs `marram commit-lint \"$1\"`, so a review fix's classes and rungs are checked only by CI, if at all",
 			"✗ review.classes is docs/classes.md, which doesn't exist",
 			'✗ probe "gone": its patch, probes/gone.patch, doesn\'t exist',
+			'✗ probe "stale": probes/stale.patch no longer applies (error: patch failed: value.txt:1), so the probe can\'t run: make the same fault in the current code and write the patch again',
 		];
 		for (const line of expected) assert.ok(lines.includes(line), `${line}\n---\n${result.stdout}`);
 		// A hook git skips doesn't gate a push, whatever it says.
 		if (process.platform !== "win32") assert.ok(!lines.some((line) => line.startsWith("✓ .githooks/pre-push")), result.stdout);
+		writeFileSync(join(repo.root, "value.txt"), "old\n");
+		assert.doesNotMatch(repo.marram(repo.root, "doctor").stdout, /probe "stale"/, "a patch that applies to the code as it is was reported");
 
 		writeFileSync(join(repo.root, "marram.config.mjs"), 'export default { gate: { tiers: { fast: [], default: [{ name: "n", run: ["node", "-v"] }], full: [] } } };');
 		writeFileSync(join(repo.root, ".githooks", "commit-msg"), '#!/bin/sh\nexec npx marram commit-lint "$1"\n');

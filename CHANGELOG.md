@@ -21,6 +21,7 @@ Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and befo
 - `models/Handoff.tla` checks every interleaving of a hook, the gate it starts, edits, other gates and cache expiry.
 - **Changed:** a default or full gate records a pass only if no file in the tree, and no selected cache input, was written while its checks ran, even if it was put back. An edit undone mid-run, by a person or by a check, used to pass the gate. The gate names the files, and hooks reject the run. A check that rewrites tracked files the same way each run lists them in the new `gate.rewrites`, which also keys verdicts.
 - A project opened through a link, a symlinked temporary folder or a Windows short path no longer has `gate.rewrites` ignored or files named as `../../…` when the gate sees files written during its run.
+- `marram doctor` reports a probe patch that no longer applies to the code, which the probe used to find only when it ran. Marram's own fast tier now runs `marram doctor`.
 
 ## 0.6.2 — 2026-11-29
 

@@ -98,7 +98,7 @@ the parts your project needs. React and Playwright are needed by the helpers tha
 
 ### Probes: does the gate still catch what it was built to catch?
 
-The full gate runs eight probes, including a failed hook gate that tries to borrow an older pass.
+The full gate runs nine probes, including a failed hook gate that tries to borrow an older pass.
 [Write and run probes](docs/verification.md#probes).
 
 ### JSON for CI
