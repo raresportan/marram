@@ -138,6 +138,35 @@ test("the React preset runs discovered checks and suggests missing effect lint s
 	}
 });
 
+test("the Electron preset checks the feature map before building and starts journeys after build", () => {
+	for (const verify of [true, false]) {
+		const repo = repository();
+		try {
+			const pass = 'node -e ""';
+			const scripts = { typecheck: pass, rules: pass, test: pass, build: "node build.mjs" };
+			if (verify) scripts.verify = "node verify.mjs";
+			writeFileSync(join(repo.root, "package.json"), JSON.stringify({ scripts }));
+			writeFileSync(join(repo.root, "build.mjs"), 'import { writeFileSync } from "node:fs"; writeFileSync("built", "");');
+			writeFileSync(join(repo.root, "verify.mjs"), `
+				import assert from "node:assert/strict";
+				import { existsSync } from "node:fs";
+				assert.equal(existsSync("built"), process.argv[2] !== "feature-map");
+			`);
+			const result = repo.marram(repo.root, "init", "--preset", "electron");
+			assert.equal(result.status, 0, result.stderr);
+			if (verify) assert.doesNotMatch(result.stdout, /Add a verify npm script/);
+			else assert.match(result.stdout, /Add a verify npm script.*journeys/);
+			const report = repo.marram(repo.root, "gate", "full", "--json");
+			assert.equal(report.status, 0, report.stdout + report.stderr);
+			assert.deepEqual(JSON.parse(report.stdout).stages.map(({ name }) => name), verify
+				? ["typecheck", "rules", "test", "feature-map", "build", "journeys"]
+				: ["typecheck", "rules", "test", "build"]);
+		} finally {
+			repo.remove();
+		}
+	}
+});
+
 test("a missing or unknown preset fails before any files are written", () => {
 	const repo = repository();
 	try {

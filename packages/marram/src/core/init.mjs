@@ -1,4 +1,4 @@
-// Sets a project up for Marram, from the folder it runs in. Usage: marram init [--preset generic | node | react]
+// Sets a project up for Marram, from the folder it runs in.
 //
 // It writes what's missing and leaves what's there alone:
 //   - marram.config.mjs, its tiers from the package.json scripts it finds (typecheck and lint for fast, then test),
@@ -24,7 +24,7 @@ function physical(path) {
 const BIN = "node_modules/@raresportan/marram/bin/marram.mjs";
 const FAST = ["typecheck", "lint"];
 const DEFAULT = ["test"];
-const PRESETS = ["generic", "node", "react"];
+const PRESETS = ["generic", "node", "react", "electron"];
 const NPM_PLACEHOLDER = /^\s*echo ["']Error: no test specified["']\s*&&\s*exit 1\s*$/;
 
 /** `git args` from `cwd`, trimmed, or undefined when git fails. */
@@ -53,10 +53,13 @@ const hasScript = (scripts, name, preset) => {
 /** marram.config.mjs's text, with the tiers of `scripts` (package.json's) that it knows. */
 export function configText(scripts = {}, preset) {
 	const has = (names) => names.filter((name) => hasScript(scripts, name, preset));
-	const fast = preset === "generic" ? [] : has(preset === "react" ? [...FAST, "lint:effects"] : FAST);
+	const extraFast = preset === "react" ? ["lint:effects"] : preset === "electron" ? ["rules"] : [];
+	const fast = preset === "generic" ? [] : has([...FAST, ...extraFast]);
 	const more = preset === "generic" ? [] : has(preset === "react" ? [...DEFAULT, "test:components"] : DEFAULT);
-	const full = preset === "node" || preset === "react" ? has(["build"]) : [];
-	if (fast.length + more.length + full.length === 0) {
+	const full = preset === undefined || preset === "generic" ? [] : has(["build"]);
+	const verify = preset === "electron" && hasScript(scripts, "verify", preset);
+	const journeys = verify && full.includes("build");
+	if (fast.length + more.length + full.length === 0 && !verify) {
 		return [
 			"// Each tier is a list of stages, { name, run: [command, ...args] }, run in order: fast for each edit, default before",
 			"// work counts as done (and a push), full before merging. `marram doctor` checks it.",
@@ -68,12 +71,14 @@ export function configText(scripts = {}, preset) {
 	}
 	const list = (names) => names.map((name) => `npm("${name}")`).join(", ");
 	const fastList = `const fast = [${list(fast)}];`;
-	const defaultList = `const checks = [...fast${more.length > 0 ? `, ${list(more)}` : ""}];`;
-	const fullList = full.length > 0 ? `[...checks, ${list(full)}]` : "checks";
+	const defaultStages = [list(more), ...(verify ? ['npm("verify", "feature-map", "--", "feature-map")'] : [])].filter(Boolean);
+	const fullStages = [list(full), ...(journeys ? ['npm("verify", "journeys")'] : [])].filter(Boolean);
+	const defaultList = `const checks = [...${["fast", ...defaultStages].join(", ")}];`;
+	const fullList = fullStages.length > 0 ? `[...${["checks", ...fullStages].join(", ")}]` : "checks";
 	return [
 		"// Each tier is a list of stages, { name, run: [command, ...args] }, run in order: fast for each edit, default before",
 		"// work counts as done (and a push), full before merging. `marram doctor` checks it.",
-		'const npm = (script) => ({ name: script.replaceAll(":", "-"), run: ["npm", "run", script] });',
+		'const npm = (script, name = script.replaceAll(":", "-"), ...args) => ({ name, run: ["npm", "run", script, ...args] });',
 		fastList,
 		defaultList,
 		"",
@@ -120,6 +125,14 @@ export function setUp(from = process.cwd(), preset) {
 		done.push(text.includes("fast: []") ? "wrote marram.config.mjs with empty tiers: add the checks your project runs" : "wrote marram.config.mjs, its tiers from package.json's scripts");
 		if (preset === "react" && !hasScript(scripts, "lint:effects", preset)) {
 			done.push("Add a lint:effects npm script using effectSets from @raresportan/marram/react/effect-lint, then add it to your gate tiers");
+		}
+		if (preset === "electron") {
+			if (!hasScript(scripts, "verify", preset)) {
+				done.push("Add a verify npm script for Electron journeys and a feature-map subcommand, then add those stages to your gate tiers");
+			}
+			if (!hasScript(scripts, "build", preset)) {
+				done.push("Add a build npm script, then configure the full gate to build Electron before launching journeys");
+			}
 		}
 	}
 

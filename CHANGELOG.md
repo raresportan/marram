@@ -4,7 +4,7 @@ Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and befo
 
 ## Unreleased
 
-- `marram init` supports explicit generic and Node presets and reports unknown flags as usage errors.
+- `marram init` supports explicit generic, Node, React and Electron presets and reports unknown flags as usage errors.
 
 - The repository's `npm run prepare` preserves contributors' configured Git hook paths and existing hooks.
 - Default and full enforcement require at least one configured stage, even when an older run recorded an empty pass.
