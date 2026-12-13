@@ -27,3 +27,6 @@ request's code. A guard-diff that fails fails its job, and the comment says it f
 
 A project using Marram can do the same: run its full gate where its UI checks can open a window, and report guard-diff
 to the reviewer.
+
+See the [integration adoption review](integration-adoption.md) for the current
+decision and the feedback needed to choose the next integration.
