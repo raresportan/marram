@@ -12,7 +12,7 @@ Exit status `0` means the default gate passed, possibly in an earlier run on the
 tree and configuration. Exit status `1` means it could not confirm a pass. A stage
 failure prints its name, a failure excerpt and the path to its log. Ask the agent
 to fix what the check reports and run the same command again. An unchanged failure
-can be reused for 15 minutes. To rerun the check immediately, use `npx marram gate --fresh`.
+can be reused for 15 minutes. Run `npx marram gate` to rerun the default checks immediately.
 
 ## Try a failure and recovery
 
