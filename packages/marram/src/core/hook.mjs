@@ -152,6 +152,13 @@ async function finish(root, config) {
 
 const modes = { "pre-push": prePush, "claude-turn": claudeTurn, "claude-stop": claudeStop, finish };
 
+/**
+ * The exit code with which `mode` stops what it guards. git and an agent's done-check stop on any failure, but Claude
+ * Code's Stop hook stops the turn from ending only on 2: on 1 it shows the error and lets the turn end, so a hook that
+ * crashed would let unchecked work through. claude-turn guards nothing, and 2 would drop the user's prompt.
+ */
+export const blockingExit = (mode) => (mode === "claude-stop" ? 2 : 1);
+
 export async function hook(root, config, [mode]) {
 	if (!(mode in modes)) {
 		console.error(`Usage: marram hook ${Object.keys(modes).join(" | ")}`);

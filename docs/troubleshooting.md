@@ -4,6 +4,7 @@
 - Open the stage log under `.verify/` for the full check output. A failed gate prints the path.
 - Use `npx marram gate full --explain` to review stage reuse and the current push requirement.
 - Use `npx marram gate full --fresh` when you need to rebuild generated outputs.
+- An unexpected error prints one line and blocks what the hook guards. Set `MARRAM_DEBUG=1` to see its stack.
 
 ## Limitations
 

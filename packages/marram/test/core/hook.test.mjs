@@ -942,3 +942,30 @@ test("a cache input that becomes unreadable during passing checks fails the run 
 		repo.remove();
 	}
 });
+
+test("a hook that errors blocks what it guards, with one line saying why", () => {
+	const root = mkdtempSync(join(tmpdir(), "marram-crash-"));
+	try {
+		const modes = [
+			["pre-push", `refs/heads/main ${"1".repeat(40)} refs/heads/main ${"0".repeat(40)}\n`, 1],
+			["finish", "", 1],
+			["claude-stop", JSON.stringify({ session_id: "s" }), 2],
+		];
+		const cases = [
+			["a config that throws as it loads", 'throw new Error("config exploded");\n', /config exploded/],
+			// Outside Git, a valid config loads and the hook's first git call throws.
+			["a git call that throws mid-run", `export default ${JSON.stringify({ gate: { logs: "logs", tiers: { default: [stage("d")] } } })};\n`, /not a git repository|git/i],
+		];
+		for (const [label, config, why] of cases) {
+			writeFileSync(join(root, "marram.config.mjs"), config);
+			for (const [mode, input, code] of modes) {
+				const result = spawnSync(process.execPath, [BIN, "hook", mode], { cwd: root, input, encoding: "utf8", env: { ...process.env, MARRAM_DEBUG: "" } });
+				assert.equal(result.status, code, `${mode} with ${label} must block with ${code}: ${result.stderr}`);
+				assert.match(result.stderr, why, `${mode} with ${label}`);
+				assert.doesNotMatch(result.stderr, /\n\s+at /, `${mode} with ${label} printed a stack trace`);
+			}
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
