@@ -144,6 +144,7 @@ from the project's root, and records its verdict for the stages it ran.
 See [Claude Code setup](agents/claude-code.md) for the `UserPromptSubmit` and `Stop` hooks,
 [Codex setup](agents/codex.md) and [Cursor setup](agents/cursor.md) for project instructions,
 or [the generic completion command](agents/generic.md) for other clients.
+To require the full gate before merge, start with the [GitHub Actions example](ci/github-actions.md).
 
 ### Install the commit-message hook
 

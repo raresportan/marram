@@ -27,6 +27,6 @@ rerun the completion command. It exits `0`.
 
 `AGENTS.md` gives Codex instructions. Codex can miss a step, and an unavailable
 shell or missing dependencies can prevent the command from running. Set up a
-pull request CI job that installs the project dependencies and runs
+[pull request CI job](../ci/github-actions.md) that installs the project dependencies and runs
 `npx marram gate full --fresh`. Require the job's check on the target branch
 to enforce the result independently of Codex.
