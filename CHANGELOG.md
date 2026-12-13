@@ -10,6 +10,7 @@ Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and befo
 - Default and full enforcement require at least one configured stage, even when an older run recorded an empty pass.
 - Full gates reuse matching stage occurrences once. Older full verdicts expire, including their coverage of the default tier.
 - Cross-tier reuse requires matching leading groups. This change invalidates earlier full passes and their default coverage.
+- Completion and pre-push hooks reject a failed gate even if it restores an input with an older cached pass.
 
 ## 0.6.2 — 2026-11-29
 

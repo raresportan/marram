@@ -529,6 +529,61 @@ test("an ignored cache file invalidates direct and covering passes and missing i
 	}
 });
 
+test("a gate that restores an ignored input cannot borrow an older pass for either hook", () => {
+	for (const hook of ["finish", "pre-push"]) {
+		const repo = project();
+		try {
+			const stamp = join(repo.root, ".toolchain");
+			const stage = { name: "stamp", run: ["node", "-e", `
+				const fs = require("node:fs");
+				const mode = fs.readFileSync(".toolchain", "utf8");
+				fs.appendFileSync("runs", "s");
+				fs.writeFileSync(".toolchain", "A");
+				if (mode === "fail") {
+					console.error("not ok: bad toolchain");
+					process.exitCode = 1;
+				}
+			`] };
+			writeFileSync(join(repo.root, "marram.config.mjs"), `export default ${JSON.stringify({
+				gate: { logs: "logs", cache: { inputs: { files: [".toolchain"] } }, tiers: { default: [stage] } },
+			})};\n`);
+			const earlyExit = join(repo.root, "signal.mjs");
+			writeFileSync(earlyExit, `import { writeFileSync } from "node:fs";
+				if (process.argv[2] === "gate") {
+					writeFileSync(".toolchain", "A");
+					process.kill(process.pid, "SIGKILL");
+				}
+			`);
+			const sha = repo.commit("clean");
+			const input = hook === "pre-push" ? `refs/heads/main ${sha} refs/heads/main ${"0".repeat(sha.length)}\n` : "";
+			const invoke = (env = {}) => spawnSync(process.execPath, [BIN, "hook", hook], {
+				cwd: repo.root, input, encoding: "utf8", env: { ...process.env, ...env },
+			});
+			writeFileSync(stamp, "A");
+			assert.equal(repo.gate().status, 0);
+			assert.equal(invoke().status, 0, "a valid pass still counts before execution");
+			assert.equal(repo.runs(), "s");
+
+			writeFileSync(stamp, "fail");
+			const failed = invoke();
+			assert.equal(readFileSync(stamp, "utf8"), "A");
+			assert.equal(failed.status, 1, `${hook} accepted a failed stage after an input changed`);
+			assert.equal(repo.runs(), "ss");
+
+			writeFileSync(stamp, "success");
+			assert.equal(invoke().status, 1, `${hook} borrowed a stale pass after a successful child changed inputs`);
+			assert.equal(repo.runs(), "sss");
+			writeFileSync(stamp, "signal");
+			assert.equal(invoke({ NODE_OPTIONS: `--import=${pathToFileURL(earlyExit).href}` }).status, 1, `${hook} accepted a signalled child`);
+			assert.equal(readFileSync(stamp, "utf8"), "A");
+			assert.equal(repo.runs(), "sss");
+			assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: repo.root, encoding: "utf8" }), "");
+		} finally {
+			repo.remove();
+		}
+	}
+});
+
 test("selecting runtime identity makes a verdict depend on the Node version", () => {
 	const repo = project();
 	try {
