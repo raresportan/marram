@@ -35,6 +35,9 @@ For each finding, the commit body has a line:
 Class: rule. Rung: unit (ratchet.test.mjs fails without it)
 ```
 
+In this repository a review fix's subject starts with its backlog number, `R<n> `, which `review.subjects` in
+`marram.config.mjs` matches, so `commit-msg` checks the line.
+
 A defect that fits no class is `Class: new`, and its class is added here in the same change. If nothing could catch it,
 write `Rung: none, because …`: that's a missing rung.
 

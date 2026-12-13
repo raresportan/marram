@@ -59,5 +59,7 @@ export default {
 			},
 		],
 	},
-	review: { classes: "docs/mistake-classes.md" },
+	// Review fixes here are numbered R01, R02…: the default subjects pattern, which looks for "review findings" and the
+	// like, doesn't see them, so they'd go in without a class or rung.
+	review: { classes: "docs/mistake-classes.md", subjects: /^R\d+ / },
 };
