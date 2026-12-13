@@ -134,9 +134,10 @@ const waitFor = async (path) => {
 test("an interrupted command is reported interrupted, though it cleans up and exits 0 after its deadline", POSIX, async () => {
 	const root = mkdtempSync(join(tmpdir(), "marram-bounded-"));
 	try {
-		// Writes its supervisor's pid, then on SIGTERM takes 600 ms to clean up, past the 350 ms deadline, and exits 0.
+		// On SIGTERM takes 600 ms to clean up, past the 350 ms deadline, and exits 0. It writes its supervisor's pid only once
+		// that handler is in place: the test interrupts as soon as the pid is there, and a SIGTERM before it would kill it.
 		const supervisor = join(root, "supervisor");
-		const command = `require("node:fs").writeFileSync(${JSON.stringify(supervisor)}, String(process.ppid)); process.on("SIGTERM", () => setTimeout(() => process.exit(0), 600)); setInterval(() => {}, 1000);`;
+		const command = `process.on("SIGTERM", () => setTimeout(() => process.exit(0), 600)); require("node:fs").writeFileSync(${JSON.stringify(supervisor)}, String(process.ppid)); setInterval(() => {}, 1000);`;
 		const result = outcome(caller(command, 350));
 		await waitFor(supervisor);
 		process.kill(Number(readFileSync(supervisor, "utf8")), "SIGTERM");
