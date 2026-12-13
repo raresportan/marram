@@ -1,0 +1,14 @@
+--- a/packages/marram/src/core/hook.mjs
++++ b/packages/marram/src/core/hook.mjs
+@@ -44,10 +44,3 @@
+ 	});
+-	// A stage can restore a previous cache input and leave that input's old pass
+-	// reachable. Check the original inputs and child status before accepting any pass.
+-	if (treeOf(root) !== tree || JSON.stringify(cacheInputs(root, config.gate)) !== JSON.stringify(inputs)) {
+-		return { passed: false };
+-	}
+-	const verdict = verdictOf(root, tree, tier, config.gate, { inputs });
+-	if (code !== 0 && verdict?.passed !== false) return { passed: false };
+-	return verdict ?? { passed: false };
++	return verdictOf(root, tree, tier, config.gate) ?? { passed: false };
+ }

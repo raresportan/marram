@@ -34,6 +34,11 @@ export default {
 				test: { file: "packages/marram/test/core/hook.test.mjs", name: "a full gate runs a repeated check after an intervening stage changes its input", assertion: "full gate skipped the repeated check" },
 			},
 			{
+				name: "a failed hook gate cannot borrow a stale pass",
+				patch: "probes/stale-hook-pass.patch",
+				test: { file: "packages/marram/test/core/hook.test.mjs", name: "a gate that restores an ignored input cannot borrow an older pass for either hook", assertion: "finish accepted a failed stage after an input changed" },
+			},
+			{
 				name: "nested projects must run their own gate",
 				patch: "probes/nested-project-verdict.patch",
 				test: { file: "packages/marram/test/core/hook.test.mjs", name: "a nested project's full pass cannot satisfy the root project's finish hook", assertion: "finish must run the root project's stage" },
