@@ -13,6 +13,9 @@ export { stageText } from "./gate-plan.mjs";
 const KEEP = 50;
 // What the lock guards takes milliseconds, so a lock this old was left by a hook that was killed.
 
+/** Whether `cwd` is in a Git working tree, where a verdict has a tree to be kept for. */
+export const inWorkTree = (cwd) => spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd, encoding: "utf8" }).stdout?.trim() === "true";
+
 export const git = (cwd, args, env = {}) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, ...env } }).replace(/\r?\n$/, "");
 
 /** The working tree as a git tree hash: tracked and untracked files, not ignored ones. Same hash, same code. */

@@ -10,7 +10,7 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { FULL_VERDICT, git, readCacheInputs, stageKeys, treeOf, updateState, verdictOf, readState } from "./gate-state.mjs";
+import { FULL_VERDICT, git, inWorkTree, readCacheInputs, stageKeys, treeOf, updateState, verdictOf, readState } from "./gate-state.mjs";
 import { enforcementProblem } from "./config.mjs";
 import { planGate } from "./gate-plan.mjs";
 import { failureExcerpt } from "./failure-excerpt.mjs";
@@ -96,7 +96,13 @@ async function prePush(root, config) {
 			console.error(error);
 			await exitWhenWritten(1);
 		}
-		const tree = git(root, ["rev-parse", `${sha}^{tree}`]);
+		let tree;
+		try {
+			tree = git(root, ["rev-parse", "--verify", "--quiet", `${sha}^{tree}`]);
+		} catch {
+			console.error(`${ref} is commit ${sha}, which git can't read here (a shallow or damaged clone?), so it can't be gated. Fetch it or push with \`--no-verify\` to skip the gate.`);
+			await exitWhenWritten(1);
+		}
 		if (hookPlan(root, config, tree, tier, inputs).verdict?.passed) continue;
 		if (treeOf(root) !== tree) {
 			console.error(`${ref} hasn't passed the ${tier} gate, and the working tree isn't that commit, so it can't be checked here.\nCommit or stash your changes, check it out and push again (or \`git push --no-verify\` to skip the gate).`);
@@ -163,6 +169,11 @@ export async function hook(root, config, [mode]) {
 	if (!(mode in modes)) {
 		console.error(`Usage: marram hook ${Object.keys(modes).join(" | ")}`);
 		await exitWhenWritten(1);
+	}
+	// Every mode judges or notes a working tree; without one, a guarding mode blocks (blockingExit) and says why.
+	if (!inWorkTree(root)) {
+		console.error(`marram hook ${mode} needs a Git working tree, and ${root} isn't in one: \`git init\` it, or remove the hook.`);
+		await exitWhenWritten(blockingExit(mode));
 	}
 	await modes[mode](root, config);
 }

@@ -10,11 +10,11 @@
 // A stage that fails after the machine slept during it runs again: timeouts ran out and frames stopped while it slept,
 // so that failure says nothing about the code. A pause counts as sleep past `gate.sleepGapMs`, 30 seconds by default.
 // The default and full gates record their verdict for the working tree (gate-state.mjs), which the hooks reuse.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { readdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { COVERS_DEFAULT, FULL_VERDICT, projectTreeKey, readCacheInputs, stageKeys, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
+import { COVERS_DEFAULT, FULL_VERDICT, inWorkTree, projectTreeKey, readCacheInputs, stageKeys, treeOf, updateState, verdictKey, verdictOf } from "./gate-state.mjs";
 import { spawnable } from "./command.mjs";
 import { enforcementProblem } from "./config.mjs";
 import { planGate } from "./gate-plan.mjs";
@@ -90,7 +90,7 @@ const reasonText = {
 };
 
 async function explain(root, gate, tier, fresh, { json, say }) {
-	const inGit = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], { cwd: root, encoding: "utf8" }).stdout?.trim() === "true";
+	const inGit = inWorkTree(root);
 	const { inputs, error } = inGit ? readCacheInputs(root, gate) : {};
 	if (error !== undefined) return rejectBeforeRun(tier, json, error);
 	const tree = inGit ? treeOf(root, { readOnly: true }) : undefined;
@@ -194,8 +194,10 @@ export async function gate(root, config, given) {
 		return { passed: code === 0, slept };
 	}
 
-	// A fast pass doesn't make a change done, so only the default and full gates record a verdict.
-	const tree = tier === "fast" ? undefined : treeOf(root);
+	// A fast pass doesn't make a change done, so only the default and full gates record a verdict, and only in a Git
+	// working tree: outside one the checks still run, but there's no tree for a hook to find the verdict by.
+	const recorded = tier !== "fast" && inWorkTree(root);
+	const tree = recorded ? treeOf(root) : undefined;
 	const project = tree === undefined ? undefined : projectTreeKey(root, tree);
 	const { priorDefault, plan } = planFor(root, config.gate, tier, tree, inputs, fresh);
 	// A verdict keeps a key for the stages it ran, and a full pass the key of the default stages it covered: only keys,
@@ -227,6 +229,7 @@ export async function gate(root, config, given) {
 		if (json) await printJson({ ...report, logs: dir, ...ended });
 	};
 	say(`Gate (${tier}). Logs: ${dir}`);
+	if (tier !== "fast" && !recorded) say("Not in a Git working tree: the checks run, but no verdict is recorded for the hooks.");
 	for (const items of plan.groups) {
 		const group = [];
 		for (const item of items) {

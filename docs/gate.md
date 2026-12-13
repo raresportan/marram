@@ -94,7 +94,8 @@ A full pass can answer for the default gate in a hook if the full tier begins wi
 For example, if default runs `[test]` and full runs `[test, build]`, the full pass covers default. If full runs
 `[build, test]`, finish needs a default verdict from the default plan.
 
-A verdict records the result of checks on the Git tree and their configured cache inputs. Gate logs contain the
+A verdict records the result of checks on the Git tree and their configured cache inputs. Outside a Git working tree
+the gates still run their checks but record no verdict, and the hooks stop and say they need one. Gate logs contain the
 output from the original run. Reuse skips running a command again, so it leaves its side effects and generated files
 as they currently are. Use `marram gate full --fresh` when a skipped build would leave stale or missing output, or
 when later stages need a side effect to happen on every run. Put required setup and verification in one stage when
