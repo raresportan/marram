@@ -313,11 +313,15 @@ test("with --json, the gate's report is JSON on stdout, passed or failed, and it
 		assert.equal(passed.status, 0, passed.stdout + passed.stderr);
 		const good = JSON.parse(passed.stdout);
 		assert.deepEqual([good.tier, good.passed, good.stages.map(({ name, code }) => `${name} ${code}`)], ["fast", true, ["ok 0"]]);
+		assert.deepEqual(Object.keys(good).sort(), ["completedAt", "logs", "passed", "seconds", "stages", "startedAt", "tier"]);
+		assert.deepEqual(Object.keys(good.stages[0]).sort(), ["code", "name", "seconds"]);
 		assert.match(passed.stderr, /✓ ok/);
 		const failed = run({ fast: [{ name: "broken", run: ["node", "-e", "console.log('not ok: nope'); process.exit(3)"] }] });
 		assert.equal(failed.status, 1);
 		const bad = JSON.parse(failed.stdout);
 		assert.deepEqual([bad.passed, bad.failedAt], [false, "broken"]);
+		assert.deepEqual(Object.keys(bad).sort(), ["excerpt", "failedAt", "log", "logs", "passed", "stages", "startedAt", "tier"]);
+		assert.equal(bad.stages[0].code, 3);
 		assert.match(bad.excerpt, /not ok: nope/);
 		assert.ok(bad.log.endsWith("broken.log"));
 	} finally {

@@ -1,9 +1,15 @@
 import { STAGE_FIELDS } from "./config.mjs";
 
-/** Stage identity uses the fields that can affect execution. Names only label reports and logs. */
+/**
+ * Stage identity uses the fields that can affect execution. Names only label reports and logs.
+ * @param {import("./config.mjs").Stage} stage
+ */
 export const stageText = (stage) => JSON.stringify(Object.entries(STAGE_FIELDS).flatMap(([field, { key }]) => (typeof key === "function" ? key(stage[field]) : [])));
 
-/** Consecutive stages marked concurrent execute together. Each other stage has its own group. */
+/**
+ * Consecutive stages marked concurrent execute together. Each other stage has its own group.
+ * @param {readonly import("./config.mjs").Stage[]} stages
+ */
 export function groups(stages) {
 	const found = [];
 	for (const stage of stages) {
@@ -23,7 +29,13 @@ function commonLeadingGroups(defaults, full) {
 	return count;
 }
 
-/** Plan a gate or hook using the configuration and the current verdicts supplied by the caller. */
+/**
+ * Plan a gate or hook using the configuration and the current verdicts supplied by the caller.
+ * @param {import("./config.mjs").Tiers | undefined} tiers
+ * @param {import("./config.mjs").Tier} tier
+ * @param {import("./gate-plan.mjs").PlanOptions} options
+ * @returns {import("./gate-plan.mjs").GatePlan}
+ */
 export function planGate(tiers, tier, { mode = "explicit", fresh = false, verdict, defaultVerdict } = {}) {
 	const selected = groups(tiers?.[tier] ?? []);
 	const defaults = tier === "full" ? groups(tiers?.default ?? []) : [];

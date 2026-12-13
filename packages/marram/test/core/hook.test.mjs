@@ -181,7 +181,7 @@ test("a full gate runs a repeated check after an intervening stage changes its i
 		assert.equal(reused.status, 1, "full gate skipped the repeated check");
 		const report = JSON.parse(reused.stdout);
 		assert.equal(report.failedAt, "recheck");
-		assert.deepEqual(report.stages.filter((stage) => stage.passedByDefault).map((stage) => stage.name), ["check"]);
+		assert.deepEqual(report.stages.filter((stage) => stage.passedByDefault), [{ name: "check", code: 0, seconds: 0, passedByDefault: true }]);
 	} finally {
 		repo.remove();
 	}

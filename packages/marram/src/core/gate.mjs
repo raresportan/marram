@@ -123,6 +123,7 @@ export async function gate(root, config, given) {
 	if (preview) return explain(root, config.gate, tier, fresh, { json, say });
 	const dir = await startRun(join(root, logs), tier);
 	await pruneLogs(join(root, logs), keep);
+	/** @type {import("./gate.mjs").GateRunReport} */
 	const report = { tier, startedAt: new Date().toISOString(), stages: [], passed: false };
 	// One write at a time: stages running together finish together, and two writes of one file at once can interleave.
 	let saving = Promise.resolve();
@@ -143,6 +144,7 @@ export async function gate(root, config, given) {
 		});
 	}
 
+	/** @param {import("./config.mjs").Stage} stage */
 	async function runStage({ name, run: [command, ...args], env = {} }) {
 		const started = Date.now();
 		const log = createWriteStream(join(dir, `${name}.log`));
@@ -164,7 +166,7 @@ export async function gate(root, config, given) {
 			if (gap > sleepGapMs) slept += gap;
 		};
 		const clock = setInterval(noticeSleep, 1000);
-		const code = await new Promise((done) => {
+		const code = await new Promise(/** @type {(done: (code: number) => void) => void} */ (done) => {
 			child.on("error", (error) => log.write(error.message + "\n"));
 			child.on("close", (exit) => done(exit ?? 1));
 		});
