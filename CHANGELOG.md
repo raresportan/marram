@@ -2,6 +2,15 @@
 
 Changes to `@raresportan/marram`, newest first. Earlier versions (0.2.3 and before) have no entries here.
 
+## 0.7.1 — 2026-12-14
+
+### Fixed
+
+- `scales` no longer fails linear work on a loaded machine. It compared the best of five short runs with the best of
+  five long ones, and a short run finds a quiet moment a long one never gets, so linear work could measure as
+  size^1.4. Each round now times one run at `to` against `to / from` runs at `from` back to back, spans of about the
+  same length that load slows alike; rounds alternate which side goes first, and the median of seven decides.
+
 ## 0.7.0 — 2026-12-13
 
 ### Added
