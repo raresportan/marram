@@ -76,6 +76,13 @@ flowchart TD
     Gate --> Diff["Flag weakened tests, stages, or hooks in PRs<br/>(marram guard-diff)"]
 ```
 
+## Core concepts
+
+- **One gate.** "Done" means `marram gate` passed. A `pre-push` hook rejects code that hasn't, and agent hooks like Claude Code's `Stop` hook send a turn back while the gate is red. Each project caches its verdict for the current Git tree so hooks can reuse a pass on the exact same code.
+- **Ratchets.** Most rules can't be true across an entire codebase on day one. A ratchet fails on any unlisted violation with instructions on what to do instead, rejects allowlist entries that have no reason, and fails when an entry no longer matches so it gets deleted. The allowlist only shrinks.
+- **Checks that can fail.** A check that only logs output passes no matter what the code does, and one that uses arbitrary sleeps flakes. Marram checks must be able to fail on what they observe, wait only through `until`, and bound timing against how long the broken behavior actually takes.
+- **Named mistakes.** Commits that fix review findings record each finding's mistake class and the rung that now guards it (`Class: … Rung: …`). Without that, review only produces one-off patches and nobody notices a recurring class or a missing guard.
+
 ## What's in the box
 
 Install the single [`@raresportan/marram`](https://www.npmjs.com/package/@raresportan/marram) package and import only what you use. React and Playwright are optional peer dependencies needed only by the helpers that use them.
@@ -93,7 +100,6 @@ See the full [API reference](docs/api.md) for every entry point.
 
 ### Getting started
 - [Five-minute quickstart](docs/quickstart.md) — set up a gate, watch it block a broken push, and pass once fixed.
-- [Core concepts](docs/concepts.md) — gates, ratchets, non-flaky checks, and named mistake classes.
 - [Initialization presets](docs/presets.md) — starting configs for generic, Node, React, and Electron projects.
 - [Tally tutorial](docs/tally.md) — end-to-end walkthrough using [Tally](examples/tally), a small Electron counter app wired with gates, boundaries, ratchets, journeys, and a feature map.
 
