@@ -4,6 +4,24 @@
   "description": "The gate, ratchet lints and journeys that keep agent-written code from drifting.",
   "license": "MIT",
   "type": "module",
+  "homepage": "https://github.com/raresportan/marram#readme",
+  "bugs": {
+    "url": "https://github.com/raresportan/marram/issues"
+  },
+  "keywords": [
+    "ai-coding",
+    "coding-agents",
+    "claude-code",
+    "quality-gate",
+    "git-hooks",
+    "static-analysis",
+    "linting",
+    "ratchet",
+    "testing",
+    "ci",
+    "typescript",
+    "electron"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/raresportan/marram.git",

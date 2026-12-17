@@ -1,124 +1,163 @@
 # Marram
 
-Marram helps teams prevent repeat defects in AI-assisted development. It runs the checks your project already has
-and lets you turn a defect found in testing or review into a check that runs on the next change.
+[![npm version](https://img.shields.io/npm/v/@raresportan/marram)](https://www.npmjs.com/package/@raresportan/marram)
+[![CI](https://github.com/raresportan/marram/actions/workflows/gate.yml/badge.svg)](https://github.com/raresportan/marram/actions/workflows/gate.yml)
+[![Node.js >= 22.19](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Take [Tally](examples/tally), a counter that should remember its value across restarts. Remove the write that publishes
-the new count and the first click can still report one. The gate fails because a new store reads zero. Restore the
-write and keep the regression test that reopens the store.
+Coding agents are fast at writing code and equally fast at reintroducing bugs you already fixed last week. Marram stops that from happening.
 
-- **Gate.** Run the store test and the restart journey as part of the changes you verify. A failed stage exits nonzero
-  and reports where it failed.
-- **Ratchet.** Keep file access in the counter's store. Tally's rule fails if another feature file imports filesystem
-  code. A project with existing exceptions can list them with reasons and remove them as it fixes those sites.
-- **Probe.** Move the restart assertion into an uncalled helper in a temporary copy. The restart journey must fail
-  because it recorded no restart check. If the faulty copy passes, the probe fails.
+It wraps the checks your project already has into one **gate**, wires that gate into Git and agent hooks, and gives you tools to turn any bug found in review or testing into a permanent rule that runs on every future change.
 
-Marram came out of classifying defects from a real project and putting a guard for each class as high on this ladder
-as it would go.
+## Quick start
 
-1. **Architecture** makes the mistake hard to express.
-2. **Types and lints** catch it in source.
-3. **Checks and journeys** catch it when the code runs.
-4. **Review** catches what remains and identifies a guard to add above it.
+Requires Node 22.19+, npm, and Git. From the root of your project:
 
-Install the single [`@raresportan/marram` package](https://www.npmjs.com/package/@raresportan/marram) and use only
-the parts your project needs. React and Playwright are needed by the helpers that use them.
+```sh
+npm install --save-dev @raresportan/marram
+npx marram init
+npx marram doctor
+npx marram gate
+```
 
-| Import from | For | What's in it |
-|---|---|---|
-| `@raresportan/marram/core/…` | Any project | Project gates, feature maps, journey evidence, ratchet lints, import boundaries, the no-comments rule, the check lint, `until`, `sooner`, `scales`; the `marram` command runs the gate, its hooks and the review-fix commit lint |
-| `@raresportan/marram/node/…` | [Node](packages/marram/src/node) | `background`, `Scope`, the promise lint, the resource finder |
-| `@raresportan/marram/react/…` | [React](packages/marram/src/react) | `useKeyed`, the effect finder |
-| `@raresportan/marram/electron/…` | [Electron](packages/marram/src/electron) | Electron session, typed IPC, layout geometry and frame rates |
+`marram init` writes a `marram.config.mjs` from your existing `package.json` scripts (or a [preset](docs/presets.md) for Node, React, Electron, or generic commands), adds `.verify/` to `.gitignore`, and installs a `pre-push` hook. `marram doctor` flags anything missing or misconfigured.
 
-## The ideas
+Want to see a failing check block a push and pass once fixed? Follow the [five-minute quickstart](docs/quickstart.md).
 
-[Concepts](docs/concepts.md) and [API reference](docs/api.md).
+When a stage fails, Marram stops the gate, prints the relevant failure excerpt, and points to the full log under `.verify/`:
 
-## Start with the checks your project already runs
+```text
+Gate (default). Logs: .verify/gate-default-2026-12-17T08-42-10-123Z-4821
+✓ typecheck (2s)
+✗ rules (1s) — log: .verify/gate-default-2026-12-17T08-42-10-123Z-4821/rules.log
 
-[Five-minute quickstart](docs/quickstart.md) and [gate configuration](docs/gate.md).
+Gate failed at rules.
+  src/features/counter/client/Counter.tsx:14 — imports node:fs
+    Fix: go through the counter's store
+```
 
-## Tutorial: Tally
+## How Marram works
 
-[Follow the Tally tutorial](docs/tally.md).
+### 1. One gate across edits, agents, pushes, and CI
 
-### 1. The gate
+You organize your project's checks into three tiers in `marram.config.mjs`:
 
-[Configure and run a gate](docs/gate.md).
+- **`fast`** — seconds; typechecks, lints, and ratchet rules you run while editing.
+- **`default`** — minutes; unit tests and static checks required before an agent finishes a turn or Git pushes a branch.
+- **`full`** — slower checks like builds, end-to-end journeys, and probes run before merging in CI.
 
-### 2. The hooks
+Marram caches each passing verdict against the current Git tree, config, and any extra cache inputs you declare. If the `default` gate already passed on the exact code you're pushing, the `pre-push` hook reuses that verdict instead of making you wait again.
 
-[Connect the Git and agent hooks](docs/gate.md#hooks).
+```mermaid
+%% Gate, hooks, and verdict cache
+flowchart TD
+    Edit["Edit code / agent turn"] --> Fast["marram gate fast<br/>typecheck, lints, ratchets"]
+    Fast --> Hook["Agent finish / Stop hook<br/>or git push"]
+    Hook --> Cache{"Cached verdict<br/>matches tree + config?"}
+    Cache -->|"Yes (pass)"| Allow["Allow turn end / push"]
+    Cache -->|"No"| DefaultTier["Run default tier<br/>stages in order or concurrent"]
+    DefaultTier -->|"Fail"| Block["Block & print failure excerpt<br/>+ .verify/ log path"]
+    Block --> Edit
+    DefaultTier -->|"Pass"| Save["Record verdict for Git tree"]
+    Save --> Allow
+    Allow --> CI["Pull request CI<br/>marram gate full --fresh<br/>+ marram guard-diff"]
+```
 
-### 3. Your mistakes
+### 2. Turning every bug into a permanent guard
 
-[Track mistake classes](docs/tally.md#3-name-the-mistakes).
+Fixing a bug once isn't enough if the next change can break it the same way. When something slips through, Marram pushes the guard as high up the **trust ladder** as it can go, then keeps checking that the guard still works:
 
-### 4. One folder per feature
+1. **Architecture** — make the mistake hard or impossible to write (feature folder boundaries, typed IPC, scoped resources).
+2. **Types & ratchets** — catch it statically in source. Existing violations can stay on an allowlist with a reason, and the list only shrinks.
+3. **Checks & journeys** — catch it at runtime against the built app and link it to your feature map.
+4. **Review** — catch what's left, label the mistake class in the fix commit, and add a rung above it.
 
-[Set import boundaries](docs/tally.md#4-one-folder-per-feature).
+```mermaid
+%%{init: {'flowchart': {'wrappingWidth': 400}}}%%
+flowchart TD
+    Bug["Bug found in testing or review"] --> Name["Label mistake class & rung in commit<br/>(marram commit-lint)"]
+    Name --> Replay["Prove test fails on base & passes on fix<br/>(marram replay)"]
+    Replay --> TrustLadder
 
-### 5. The first ratchet
+    subgraph TrustLadder ["Trust Ladder (highest leverage first)"]
+        direction TB
+        R1["1. Architecture<br/>import boundaries, typed IPC, Scope"]
+        R2["2. Types & Ratchets<br/>static rules with shrinking allowlists"]
+        R3["3. Checks & Journeys<br/>runtime tests + feature map evidence"]
+        R4["4. Review<br/>catch remaining gaps & feed back up"]
+        R1 ~~~ R2 ~~~ R3 ~~~ R4
+    end
 
-[Write a ratchet rule](docs/ratchets.md).
+    TrustLadder --> Gate["Runs in marram gate"]
+    Gate --> Probe["Re-inject known faults in a scratch copy<br/>(marram probe)"]
+    Gate --> Diff["Flag weakened tests, stages, or hooks in PRs<br/>(marram guard-diff)"]
+```
 
-### 6. The first journey
+## Core concepts
 
-[Run a journey](docs/journeys.md#the-first-journey).
+- **One gate.** "Done" means `marram gate` passed. A `pre-push` hook rejects code that hasn't, and agent hooks like Claude Code's `Stop` hook send a turn back while the gate is red. Each project caches its verdict for the current Git tree so hooks can reuse a pass on the exact same code.
+- **Ratchets.** Most rules can't be true across an entire codebase on day one. A ratchet fails on any unlisted violation with instructions on what to do instead, rejects allowlist entries that have no reason, and fails when an entry no longer matches so it gets deleted. The allowlist only shrinks.
+- **Checks that can fail.** A check that only logs output passes no matter what the code does, and one that uses arbitrary sleeps flakes. Marram checks must be able to fail on what they observe, wait only through `until`, and bound timing against how long the broken behavior actually takes.
+- **Named mistakes.** Commits that fix review findings record each finding's mistake class and the rung that now guards it (`Class: … Rung: …`). Without that, review only produces one-off patches and nobody notices a recurring class or a missing guard.
 
-### 7. The feature map
+## Deterministic checks vs. human & agent judgment
 
-[Link a journey to the feature map](docs/journeys.md#the-feature-map).
+Marram itself never calls an LLM. Every check it runs is deterministic code — you can use it with any coding agent, or with no agent at all. What varies is whether a step is **enforced automatically** or still depends on a **human or agent**:
 
-## Beyond the tutorial
+| Part | Deterministic? | Needs an agent? | Notes |
+| --- | --- | --- | --- |
+| **Gate, ratchets, boundaries, journeys, probes, replay** | Yes | No | Pure CLI/AST/runtime checks judged by exit codes, assertions, and HMAC-keyed Git tree verdicts. |
+| **`commit-lint`** | Format only | No | Deterministically checks that a review-fix commit names a known class and rung, but cannot judge whether the chosen class or guard is actually good. |
+| **`guard-diff` & `map-diff`** | Detection only | No | Deterministically lists removed/weakened stages, tests, hooks, probes, and feature-map citations, then exits `0` — a human reviewer decides whether the change is intentional. |
+| **Agent instructions** (Codex `AGENTS.md`, Cursor rules) | No | Yes | Prompt-level guidance asking the agent to run `marram hook finish`. An agent can skip or miss it. |
+| **Local hooks** (Claude Code `Stop`, Git `pre-push`) | Triggered automatically | Optional | Run without asking the agent to remember, but can still be bypassed locally (interrupted turns, retry limit, or `git push --no-verify`). |
+| **Required CI gate** (`marram gate full --fresh`) | Yes | No | The only non-bypassable enforcement point before merge. |
 
-[Verification and review](docs/verification.md).
+In short: Marram deterministically verifies the code and surfaces weakened guards, while humans (or agents) still decide what guards to write and review `guard-diff` output on PRs.
 
-### Journeys at once
+## What's in the box
 
-[Set journey concurrency](docs/journeys.md#journeys-at-once).
+Install the single [`@raresportan/marram`](https://www.npmjs.com/package/@raresportan/marram) package and import only what you use. React and Playwright are optional peer dependencies needed only by the helpers that use them.
 
-### Runtime evidence for a feature map
+| Import path | For | Includes |
+| --- | --- | --- |
+| `@raresportan/marram/core/*` | Any project | Gate CLI (`marram`), ratchet lints, import boundaries, feature maps, journey runner/lint, check lint, no-comments rule, `until` |
+| `@raresportan/marram/node/*` | [Node](packages/marram/src/node) | `Scope`, `background`, floating-promise lint, resource acquisition finder |
+| `@raresportan/marram/react/*` | [React](packages/marram/src/react) | `useKeyed`, state-copying effect finder |
+| `@raresportan/marram/electron/*` | [Electron](packages/marram/src/electron) | Electron session runner, typed IPC contracts, layout geometry, frame rate checks |
 
-[Collect journey evidence](docs/journeys.md#runtime-evidence-for-a-feature-map).
+See the full [API reference](docs/api.md) for every entry point.
 
-### What a green gate means after a change
+## Documentation
 
-[Review guard changes](docs/verification.md#what-a-green-gate-means-after-a-change).
+### Getting started
+- [Five-minute quickstart](docs/quickstart.md) — set up a gate, watch it block a broken push, and pass once fixed.
+- [Initialization presets](docs/presets.md) — starting configs for generic, Node, React, and Electron projects.
+- [Tally tutorial](docs/tally.md) — end-to-end walkthrough using [Tally](examples/tally), a small Electron counter app wired with gates, boundaries, ratchets, journeys, and a feature map.
 
-### Replay a regression on two revisions
+### Guides
+- [Gate configuration & hooks](docs/gate.md) — tiers, concurrency, verdict caching, `pre-push`, `commit-msg`, and `--json` CI output.
+- [Ratchet rules](docs/ratchets.md) — writing custom ownership rules and shrinking legacy allowlists.
+- [Journeys & feature maps](docs/journeys.md) — running behavioral checks, concurrency, runtime evidence, and typed Electron IPC.
+- [Verification & review](docs/verification.md) — auditing PR guard changes (`guard-diff`), replaying regressions (`replay`), and fault-injection probes (`probe`).
 
-[Replay a regression](docs/verification.md#replay-a-regression-on-two-revisions).
+### Agent & CI integrations
+- [Claude Code](docs/agents/claude-code.md) — `UserPromptSubmit` and `Stop` hooks that send red turns back automatically.
+- [Codex](docs/agents/codex.md) — `AGENTS.md` completion instructions.
+- [Cursor](docs/agents/cursor.md) — `.cursor/rules` setup.
+- [Generic agent / CLI hook](docs/agents/generic.md) — `marram hook finish` for any other tool.
+- [GitHub Actions](docs/ci/github-actions.md) — requiring `marram gate full --fresh` before merge.
 
-### Typed Electron IPC
-
-[Wire typed Electron IPC](docs/journeys.md#typed-electron-ipc).
-
-### Probes: does the gate still catch what it was built to catch?
-
-The full gate runs nine probes, including a failed hook gate that tries to borrow an older pass.
-[Write and run probes](docs/verification.md#probes).
-
-### JSON for CI
-
-[Read CLI reports in CI](docs/gate.md#json-for-ci).
+### Reference & help
+- [API reference](docs/api.md) — all package entry points.
+- [Troubleshooting & limitations](docs/troubleshooting.md) — common fixes and what Marram intentionally doesn't do.
+- [Developing Marram](docs/developing.md) — building, testing, and contributing to this repo.
 
 ## Credit
 
-The approach, and terms such as the trust ladder and the feature map, come from Lauren Tan's talk ["here's how i shipped
-2,500 PRs last month to production"](https://x.com/poteto/status/2102050467505430555), about a framework called Dune.
-Marram is a separate project, with no code from it.
-
-## What Marram doesn't do
-
-[Troubleshooting and limitations](docs/troubleshooting.md#limitations).
-
-## Developing Marram
-
-[Build, test and contribute](docs/developing.md).
+The ideas behind Marram — including the trust ladder and feature maps — were inspired by Lauren Tan's talk ["here's how i shipped 2,500 PRs last month to production"](https://x.com/poteto/status/2102050467505430555) about Dune. Marram is an independent project with no code from it.
 
 ## License
 
 MIT
+
