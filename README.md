@@ -32,7 +32,8 @@ You organize your project's checks into three tiers in `marram.config.mjs`:
 Marram caches each passing verdict against the current Git tree, config, and any extra cache inputs you declare. If the `default` gate already passed on the exact code you're pushing, the `pre-push` hook reuses that verdict instead of making you wait again.
 
 ```mermaid
-flowchart LR
+%% Gate, hooks, and verdict cache
+flowchart TD
     Edit["Edit code / agent turn"] --> Fast["marram gate fast<br/>typecheck, lints, ratchets"]
     Fast --> Hook["Agent finish / Stop hook<br/>or git push"]
     Hook --> Cache{"Cached verdict<br/>matches tree + config?"}
