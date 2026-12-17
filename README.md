@@ -56,17 +56,18 @@ Fixing a bug once isn't enough if the next change can break it the same way. Whe
 4. **Review** — catch what's left, label the mistake class in the fix commit, and add a rung above it.
 
 ```mermaid
+%%{init: {'flowchart': {'wrappingWidth': 400}}}%%
 flowchart TD
     Bug["Bug found in testing or review"] --> Name["Label mistake class & rung in commit<br/>(marram commit-lint)"]
     Name --> Replay["Prove test fails on base & passes on fix<br/>(marram replay)"]
     Replay --> TrustLadder
 
-    subgraph TrustLadder ["Add a guard as high on the Trust Ladder as it fits"]
+    subgraph TrustLadder ["Trust Ladder (highest leverage first)"]
         direction TB
-        R1["1. Architecture — import boundaries, typed IPC, Scope"]
-        R2["2. Types & Ratchets — static rules with shrinking allowlists"]
-        R3["3. Checks & Journeys — runtime tests + feature map evidence"]
-        R4["4. Review — catch remaining gaps & feed back up"]
+        R1["1. Architecture<br/>import boundaries, typed IPC, Scope"]
+        R2["2. Types & Ratchets<br/>static rules with shrinking allowlists"]
+        R3["3. Checks & Journeys<br/>runtime tests + feature map evidence"]
+        R4["4. Review<br/>catch remaining gaps & feed back up"]
         R1 ~~~ R2 ~~~ R3 ~~~ R4
     end
 
