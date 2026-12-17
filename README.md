@@ -83,6 +83,21 @@ flowchart TD
 - **Checks that can fail.** A check that only logs output passes no matter what the code does, and one that uses arbitrary sleeps flakes. Marram checks must be able to fail on what they observe, wait only through `until`, and bound timing against how long the broken behavior actually takes.
 - **Named mistakes.** Commits that fix review findings record each finding's mistake class and the rung that now guards it (`Class: … Rung: …`). Without that, review only produces one-off patches and nobody notices a recurring class or a missing guard.
 
+## Deterministic checks vs. human & agent judgment
+
+Marram itself never calls an LLM. Every check it runs is deterministic code — you can use it with any coding agent, or with no agent at all. What varies is whether a step is **enforced automatically** or still depends on a **human or agent**:
+
+| Part | Deterministic? | Needs an agent? | Notes |
+| --- | --- | --- | --- |
+| **Gate, ratchets, boundaries, journeys, probes, replay** | Yes | No | Pure CLI/AST/runtime checks judged by exit codes, assertions, and HMAC-keyed Git tree verdicts. |
+| **`commit-lint`** | Format only | No | Deterministically checks that a review-fix commit names a known class and rung, but cannot judge whether the chosen class or guard is actually good. |
+| **`guard-diff` & `map-diff`** | Detection only | No | Deterministically lists removed/weakened stages, tests, hooks, probes, and feature-map citations, then exits `0` — a human reviewer decides whether the change is intentional. |
+| **Agent instructions** (Codex `AGENTS.md`, Cursor rules) | No | Yes | Prompt-level guidance asking the agent to run `marram hook finish`. An agent can skip or miss it. |
+| **Local hooks** (Claude Code `Stop`, Git `pre-push`) | Triggered automatically | Optional | Run without asking the agent to remember, but can still be bypassed locally (interrupted turns, retry limit, or `git push --no-verify`). |
+| **Required CI gate** (`marram gate full --fresh`) | Yes | No | The only non-bypassable enforcement point before merge. |
+
+In short: Marram deterministically verifies the code and surfaces weakened guards, while humans (or agents) still decide what guards to write and review `guard-diff` output on PRs.
+
 ## What's in the box
 
 Install the single [`@raresportan/marram`](https://www.npmjs.com/package/@raresportan/marram) package and import only what you use. React and Playwright are optional peer dependencies needed only by the helpers that use them.
