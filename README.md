@@ -1,5 +1,10 @@
 # Marram
 
+[![npm version](https://img.shields.io/npm/v/@raresportan/marram)](https://www.npmjs.com/package/@raresportan/marram)
+[![CI](https://github.com/raresportan/marram/actions/workflows/gate.yml/badge.svg)](https://github.com/raresportan/marram/actions/workflows/gate.yml)
+[![Node.js >= 22.19](https://img.shields.io/badge/node-%3E%3D22.19-brightgreen)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 Coding agents are fast at writing code and equally fast at reintroducing bugs you already fixed last week. Marram stops that from happening.
 
 It wraps the checks your project already has into one **gate**, wires that gate into Git and agent hooks, and gives you tools to turn any bug found in review or testing into a permanent rule that runs on every future change.
@@ -18,6 +23,18 @@ npx marram gate
 `marram init` writes a `marram.config.mjs` from your existing `package.json` scripts (or a [preset](docs/presets.md) for Node, React, Electron, or generic commands), adds `.verify/` to `.gitignore`, and installs a `pre-push` hook. `marram doctor` flags anything missing or misconfigured.
 
 Want to see a failing check block a push and pass once fixed? Follow the [five-minute quickstart](docs/quickstart.md).
+
+When a stage fails, Marram stops the gate, prints the relevant failure excerpt, and points to the full log under `.verify/`:
+
+```text
+Gate (default). Logs: .verify/gate-default-2026-12-17T08-42-10-123Z-4821
+✓ typecheck (2s)
+✗ rules (1s) — log: .verify/gate-default-2026-12-17T08-42-10-123Z-4821/rules.log
+
+Gate failed at rules.
+  src/features/counter/client/Counter.tsx:14 — imports node:fs
+    Fix: go through the counter's store
+```
 
 ## How Marram works
 

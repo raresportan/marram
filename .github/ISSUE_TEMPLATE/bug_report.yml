@@ -1,0 +1,33 @@
+name: Bug report
+description: Report a bug in Marram's CLI, hooks, rules, or docs
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Commands, config snippet, or steps to reproduce. Include any relevant excerpt from `.verify/` logs or `MARRAM_DEBUG=1` output.
+      render: shell
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, Node version (`node -v`), Marram version, and Git version.
+      placeholder: "macOS 15, Node 22.19.0, @raresportan/marram 0.7.1, git 2.47"
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Agent or CI provider (if applicable)
+      placeholder: "Claude Code / Codex / Cursor / GitHub Actions / none"

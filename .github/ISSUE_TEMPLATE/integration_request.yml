@@ -1,0 +1,26 @@
+name: Integration or workflow request
+description: Request support for a coding agent, CI provider, or project preset
+title: "[Integration]: "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: tool
+    attributes:
+      label: Agent, CI provider, or toolchain
+      placeholder: "e.g., GitLab CI, Windsurf, Biome"
+    validations:
+      required: true
+  - type: textarea
+    id: gap
+    attributes:
+      label: What doesn't work today?
+      description: Did `npx marram hook finish` or the GitHub Actions example fall short? Describe the missed enforcement event or recurring manual step.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and versions
+      placeholder: "Linux / macOS / Windows, Node version, client version"
+    validations:
+      required: true

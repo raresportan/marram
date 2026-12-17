@@ -75,6 +75,7 @@ const BLOCKS = {
 	"docs/gate.md › npm install --save-dev @raresportan/marram": exempt("the registry install: the quickstart runs the same line against this package"),
 	"docs/tally.md › npm install --save-dev @raresportan/marram": exempt("the registry install: the quickstart runs the same line against this package"),
 	"README.md › npm install --save-dev @raresportan/marram": exempt("the registry install and init sequence: the quickstart runs the same commands against this package"),
+	"README.md › Gate (default). Logs: .verify/gate-default-2026-12-17T08-42-10-123Z-4821": exempt("sample terminal output of a failed gate stage"),
 	"README.md › %% Gate, hooks, and verdict cache": exempt("Mermaid diagram showing the gate, hook, and verdict cache flow"),
 	"README.md › %%{init: {'flowchart': {'wrappingWidth': 400}}}%%": exempt("Mermaid diagram showing the trust ladder and defect-to-guard feedback loop"),
 	"packages/marram/README.md › npm install --save-dev @raresportan/marram": exempt("the registry install and init sequence: the quickstart runs the same commands against this package"),
